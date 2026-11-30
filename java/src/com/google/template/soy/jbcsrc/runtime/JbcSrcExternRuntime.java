@@ -40,14 +40,16 @@ import com.google.protobuf.Message;
 import com.google.protobuf.ProtocolMessageEnum;
 import com.google.template.soy.data.SanitizedContent;
 import com.google.template.soy.data.SanitizedContents;
-import com.google.template.soy.data.SoyIterable;
 import com.google.template.soy.data.SoyMap;
 import com.google.template.soy.data.SoyValue;
 import com.google.template.soy.data.SoyValueConverter;
 import com.google.template.soy.data.SoyValueProvider;
 import com.google.template.soy.data.SoyValueUnconverter;
 import com.google.template.soy.data.internal.IterableImpl;
+import com.google.template.soy.data.internal.ListImpl;
+import com.google.template.soy.data.internal.SetImpl;
 import com.google.template.soy.data.restricted.GbigintData;
+import com.google.template.soy.data.restricted.NullData;
 import com.google.template.soy.data.restricted.NumberData;
 import com.google.template.soy.jbcsrc.restricted.MethodRef;
 import com.google.template.soy.plugin.java.SharedExternRuntime;
@@ -105,6 +107,18 @@ public final class JbcSrcExternRuntime {
 
   public static final MethodRef LIST_BOX_VALUES = create("listBoxValues", Iterable.class);
   public static final MethodRef SET_BOX_VALUES = create("setBoxValues", Iterable.class);
+  public static final MethodRef LIST_BOX_VALUES_AS_SOY_VALUE =
+      create("listBoxValuesAsSoyValue", Iterable.class);
+  public static final MethodRef SET_BOX_VALUES_AS_SOY_VALUE =
+      create("setBoxValuesAsSoyValue", Iterable.class);
+  public static final MethodRef COPY_OF_ITERABLE_OR_NULL =
+      create("copyOfIterableOrNull", Iterable.class);
+
+  @Keep
+  @Nullable
+  public static <T> ImmutableList<T> copyOfIterableOrNull(@Nullable Iterable<T> iterable) {
+    return iterable == null ? null : ImmutableList.copyOf(iterable);
+  }
 
   public static final MethodRef CONVERT_SOY_VALUE_TO_BIG_INTEGER =
       MethodRef.createPure(
@@ -139,13 +153,35 @@ public final class JbcSrcExternRuntime {
     return Streams.stream(javaValues).map(SoyValueConverter.INSTANCE::convert).collect(toSet());
   }
 
+  @Keep
+  @Nonnull
+  public static SoyValue listBoxValuesAsSoyValue(@Nullable Iterable<?> javaValues) {
+    if (javaValues == null) {
+      return NullData.INSTANCE;
+    }
+    return ListImpl.forProviderList(
+        Streams.stream(javaValues)
+            .map(SoyValueConverter.INSTANCE::convert)
+            .collect(toImmutableList()));
+  }
+
+  @Keep
+  @Nonnull
+  public static SoyValue setBoxValuesAsSoyValue(@Nullable Iterable<?> javaValues) {
+    if (javaValues == null) {
+      return NullData.INSTANCE;
+    }
+    return new SetImpl(
+        Streams.stream(javaValues).map(SoyValueConverter.INSTANCE::convert).iterator());
+  }
+
   public static final MethodRef ITERABLE_BOX_VALUES = create("iterableBoxValues", Iterable.class);
 
   @Keep
-  @Nullable
-  public static SoyIterable iterableBoxValues(Iterable<?> javaValues) {
+  @Nonnull
+  public static SoyValue iterableBoxValues(@Nullable Iterable<?> javaValues) {
     if (javaValues == null) {
-      return null;
+      return NullData.INSTANCE;
     }
     return IterableImpl.forJavaIterable(javaValues, SoyValueConverter.INSTANCE::convert);
   }
@@ -243,7 +279,13 @@ public final class JbcSrcExternRuntime {
   }
 
   public static final MethodRef MARK_AS_SOY_MAP =
-      MethodRef.createNonPure(SoyValueConverter.class, "markAsSoyMap", Map.class);
+      MethodRef.createNonPure(JbcSrcExternRuntime.class, "markAsSoyMap", Map.class);
+
+  @Keep
+  @Nullable
+  public static Object markAsSoyMap(@Nullable Map<?, ?> map) {
+    return map == null ? null : SoyValueConverter.markAsSoyMap(map);
+  }
 
   public static final MethodRef NO_EXTERN_JAVA_IMPL = create("noExternJavaImpl", String.class);
 
