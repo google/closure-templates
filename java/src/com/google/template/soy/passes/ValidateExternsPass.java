@@ -394,6 +394,15 @@ class ValidateExternsPass implements CompilerFilePass {
     SUPER
   }
 
+  private enum TypeContext {
+    /** Top-level extern parameter or return type (after unwrapping any outer Future). */
+    TOP_LEVEL,
+    /** Element, key, value, or functional-interface type nested inside another type. */
+    NESTED,
+    /** Member value type of a Soy record, where undefined values must be preserved. */
+    RECORD_MEMBER,
+  }
+
   private void validateTypes(
       TypeReference javaTypeName,
       SoyType soyType,
@@ -403,7 +412,7 @@ class ValidateExternsPass implements CompilerFilePass {
       Mode mode) {
     javaTypeName = maybeUnwrapFuture(javaTypeName);
     // Verify that the soy param type and the java param type are compatible.
-    if (!typesAreCompatible(javaTypeName, soyType, extern, mode)) {
+    if (!typesAreCompatible(javaTypeName, soyType, extern, mode, TypeContext.TOP_LEVEL)) {
       errorReporter.report(loc.get(), compatibleErrorKind, javaTypeName, soyType);
     }
   }
@@ -420,16 +429,11 @@ class ValidateExternsPass implements CompilerFilePass {
   }
 
   private boolean typesAreCompatible(
-      TypeReference parameterizedType, SoyType soyType, ExternNode extern, Mode mode) {
-    return typesAreCompatible(parameterizedType, soyType, extern, mode, false);
-  }
-
-  private boolean typesAreCompatible(
       TypeReference parameterizedType,
       SoyType soyType,
       ExternNode extern,
       Mode mode,
-      boolean preserveUndefined) {
+      TypeContext context) {
     soyType = soyType.getEffectiveType();
 
     // Validate after eliminating any Future<> box
@@ -466,35 +470,49 @@ class ValidateExternsPass implements CompilerFilePass {
       return false;
     }
 
-    soyType = preserveUndefined ? SoyTypes.excludeNull(soyType) : SoyTypes.excludeNullish(soyType);
+    // Top-level T|null|undefined types have three states, so allow SoyValue to distinguish null
+    // from undefined while still validating the underlying kind in the switch below.
+    boolean allowSoyValue =
+        context == TypeContext.TOP_LEVEL
+            && SoyTypes.isNullable(soyType)
+            && SoyTypes.isUndefinable(soyType)
+            && javaType == SoyValue.class;
+
+    soyType =
+        context == TypeContext.RECORD_MEMBER
+            ? SoyTypes.excludeNull(soyType)
+            : SoyTypes.excludeNullish(soyType);
     javaType = Primitives.wrap(javaType);
     return switch (soyType.getKind()) {
       case INT ->
-          javaType == Integer.class
+          allowSoyValue
+              || javaType == Integer.class
               || javaType == Long.class
               || (mode == Mode.SUPER && javaType == Number.class);
       case FLOAT ->
-          javaType == Double.class
+          allowSoyValue
+              || javaType == Double.class
               || javaType == Float.class
               || (mode == Mode.SUPER && javaType == Number.class);
       case NUMBER ->
-          javaType == Integer.class
+          allowSoyValue
+              || javaType == Integer.class
               || javaType == Long.class
               || javaType == Double.class
               || javaType == Float.class
               || (mode == Mode.SUPER && javaType == Number.class);
-      case STRING -> javaType == String.class;
-      case BOOL -> javaType == Boolean.class;
-      case GBIGINT -> javaType == BigInteger.class;
+      case STRING -> allowSoyValue || javaType == String.class;
+      case BOOL -> allowSoyValue || javaType == Boolean.class;
+      case GBIGINT -> allowSoyValue || javaType == BigInteger.class;
       case UNION, ANY, UNKNOWN -> {
         if (soyType.getKind() == Kind.UNION && soyType.equals(SoyTypes.INT_OR_FLOAT)) {
-          yield javaType == Number.class || javaType == Double.class;
+          yield allowSoyValue || javaType == Number.class || javaType == Double.class;
         }
         yield javaType == Object.class || javaType == SoyValue.class;
       }
       case ITERABLE -> {
         // This was added to not break iterable semantics in externs?
-        if (mode == Mode.SUPER && javaType == SoyValue.class) {
+        if (allowSoyValue || (mode == Mode.SUPER && javaType == SoyValue.class)) {
           yield true;
         }
         if (!(mode == Mode.EXTENDS
@@ -506,7 +524,7 @@ class ValidateExternsPass implements CompilerFilePass {
       }
       case LIST -> {
         // This was added to not break iterable semantics in externs?
-        if (mode == Mode.SUPER && javaType == SoyValue.class) {
+        if (allowSoyValue || (mode == Mode.SUPER && javaType == SoyValue.class)) {
           yield true;
         }
         if (!(mode == Mode.EXTENDS
@@ -517,6 +535,9 @@ class ValidateExternsPass implements CompilerFilePass {
         yield collectionTypeIsCompatible(soyType, parameterizedType, extern, mode);
       }
       case SET -> {
+        if (allowSoyValue) {
+          yield true;
+        }
         if (!(mode == Mode.EXTENDS
             ? Iterable.class.isAssignableFrom(javaType)
             : (!javaType.equals(Object.class) && javaType.isAssignableFrom(ImmutableSet.class)))) {
@@ -525,7 +546,7 @@ class ValidateExternsPass implements CompilerFilePass {
         yield collectionTypeIsCompatible(soyType, parameterizedType, extern, mode);
       }
       case MAP, RECORD -> {
-        if (soyType.getKind() == Kind.RECORD && javaType == SoyRecord.class) {
+        if (allowSoyValue || (soyType.getKind() == Kind.RECORD && javaType == SoyRecord.class)) {
           yield true;
         }
         if (!(mode == Mode.EXTENDS
@@ -536,29 +557,42 @@ class ValidateExternsPass implements CompilerFilePass {
         yield collectionTypeIsCompatible(soyType, parameterizedType, extern, mode);
       }
       case MESSAGE ->
-          mode == Mode.EXTENDS
-              ? Message.class.isAssignableFrom(javaType)
-              : javaType == Message.class;
-      case URI -> javaType == SafeUrl.class || javaType == SafeUrlProto.class;
+          allowSoyValue
+              || (mode == Mode.EXTENDS
+                  ? Message.class.isAssignableFrom(javaType)
+                  : javaType == Message.class);
+      case URI -> allowSoyValue || javaType == SafeUrl.class || javaType == SafeUrlProto.class;
       case TRUSTED_RESOURCE_URI ->
-          javaType == TrustedResourceUrl.class || javaType == TrustedResourceUrlProto.class;
-      case ATTRIBUTES -> javaType == SanitizedContent.class;
+          allowSoyValue
+              || javaType == TrustedResourceUrl.class
+              || javaType == TrustedResourceUrlProto.class;
+      case ATTRIBUTES -> allowSoyValue || javaType == SanitizedContent.class;
       case HTML ->
-          javaType == SafeHtml.class
+          allowSoyValue
+              || javaType == SafeHtml.class
               || javaType == SafeHtmlProto.class
               || javaType == SanitizedContent.class;
       case PROTO -> {
+        if (allowSoyValue) {
+          yield true;
+        }
         SoyProtoType protoType = (SoyProtoType) soyType;
         yield JavaQualifiedNames.getClassName(protoType.getDescriptor()).equals(javaType.getName())
             || (mode == Mode.SUPER && javaType == Message.class);
       }
       case PROTO_ENUM -> {
+        if (allowSoyValue) {
+          yield true;
+        }
         SoyProtoEnumType protoEnumType = (SoyProtoEnumType) soyType;
         yield JavaQualifiedNames.getClassName(protoEnumType.getDescriptor())
             .equals(javaType.getName());
       }
-      case VE -> isAllowedVeExtern(extern) && javaType == SoyVisualElement.class;
+      case VE -> isAllowedVeExtern(extern) && (allowSoyValue || javaType == SoyVisualElement.class);
       case TEMPLATE -> {
+        if (allowSoyValue) {
+          yield true;
+        }
         TemplateType templateType = (TemplateType) soyType;
         yield javaType == TemplateValue.class
             || (javaType == SoyTemplate.class
@@ -566,7 +600,7 @@ class ValidateExternsPass implements CompilerFilePass {
             || (javaType == PartialSoyTemplate.class
                 && templateType.getParameters().stream().anyMatch(Parameter::isRequired));
       }
-      case JS -> javaType == SanitizedContent.class;
+      case JS -> allowSoyValue || javaType == SanitizedContent.class;
       default -> false;
     };
   }
@@ -587,28 +621,38 @@ class ValidateExternsPass implements CompilerFilePass {
               maybeUnwrapFuture(parameterizedType.getParameter(0)),
               abstractIterableType.getElementType(),
               extern,
-              mode);
+              mode,
+              TypeContext.NESTED);
     } else if (soyType instanceof AbstractMapType abstractMapType) {
       return parameterizedType.arity() == 2
           && typesAreCompatible(
               // We don't allow futures in map key position
-              parameterizedType.getParameter(0), abstractMapType.getKeyType(), extern, mode)
+              parameterizedType.getParameter(0),
+              abstractMapType.getKeyType(),
+              extern,
+              mode,
+              TypeContext.NESTED)
           && typesAreCompatible(
               maybeUnwrapFuture(parameterizedType.getParameter(1)),
               abstractMapType.getValueType(),
               extern,
-              mode);
+              mode,
+              TypeContext.NESTED);
     } else if (soyType instanceof RecordType recordType) {
       return parameterizedType.arity() == 2
           // We don't allow futures in record key position
           && typesAreCompatible(
-              parameterizedType.getParameter(0), StringType.getInstance(), extern, mode)
+              parameterizedType.getParameter(0),
+              StringType.getInstance(),
+              extern,
+              mode,
+              TypeContext.NESTED)
           && typesAreCompatible(
               maybeUnwrapFuture(parameterizedType.getParameter(1)),
               SoyTypes.getRecordMembersType(recordType),
               extern,
               mode,
-              true);
+              TypeContext.RECORD_MEMBER);
     } else {
       throw new AssertionError();
     }
@@ -646,7 +690,8 @@ class ValidateExternsPass implements CompilerFilePass {
           TypeReference.create(method.getGenericReturnType()),
           functionType.getReturnType(),
           extern,
-          Mode.EXTENDS)) {
+          Mode.EXTENDS,
+          TypeContext.NESTED)) {
         return false;
       }
       for (int i = 0; i < method.getGenericParameterTypes().length; i++) {
@@ -659,7 +704,8 @@ class ValidateExternsPass implements CompilerFilePass {
             TypeReference.create(method.getGenericParameterTypes()[i]),
             functionType.getParameters().get(i).getType(),
             extern,
-            Mode.SUPER)) {
+            Mode.SUPER,
+            TypeContext.NESTED)) {
           return false;
         }
       }
