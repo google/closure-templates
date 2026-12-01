@@ -394,6 +394,15 @@ class ValidateExternsPass implements CompilerFilePass {
     SUPER
   }
 
+  private enum TypeContext {
+    /** Top-level extern parameter or return type (after unwrapping any outer Future). */
+    TOP_LEVEL,
+    /** Element, key, value, or functional-interface type nested inside another type. */
+    NESTED,
+    /** Member value type of a Soy record, where undefined values must be preserved. */
+    RECORD_MEMBER,
+  }
+
   private void validateTypes(
       TypeReference javaTypeName,
       SoyType soyType,
@@ -403,7 +412,7 @@ class ValidateExternsPass implements CompilerFilePass {
       Mode mode) {
     javaTypeName = maybeUnwrapFuture(javaTypeName);
     // Verify that the soy param type and the java param type are compatible.
-    if (!typesAreCompatible(javaTypeName, soyType, extern, mode)) {
+    if (!typesAreCompatible(javaTypeName, soyType, extern, mode, TypeContext.TOP_LEVEL)) {
       errorReporter.report(loc.get(), compatibleErrorKind, javaTypeName, soyType);
     }
   }
@@ -420,16 +429,11 @@ class ValidateExternsPass implements CompilerFilePass {
   }
 
   private boolean typesAreCompatible(
-      TypeReference parameterizedType, SoyType soyType, ExternNode extern, Mode mode) {
-    return typesAreCompatible(parameterizedType, soyType, extern, mode, false);
-  }
-
-  private boolean typesAreCompatible(
       TypeReference parameterizedType,
       SoyType soyType,
       ExternNode extern,
       Mode mode,
-      boolean preserveUndefined) {
+      TypeContext context) {
     soyType = soyType.getEffectiveType();
 
     // Validate after eliminating any Future<> box
@@ -466,7 +470,18 @@ class ValidateExternsPass implements CompilerFilePass {
       return false;
     }
 
-    soyType = preserveUndefined ? SoyTypes.excludeNull(soyType) : SoyTypes.excludeNullish(soyType);
+    boolean allowSoyValueForUndefinable =
+        context == TypeContext.TOP_LEVEL
+            && SoyTypes.isUndefinable(soyType)
+            && javaType == SoyValue.class;
+
+    soyType =
+        context == TypeContext.RECORD_MEMBER
+            ? SoyTypes.excludeNull(soyType)
+            : SoyTypes.excludeNullish(soyType);
+    if (allowSoyValueForUndefinable) {
+      return isAllowedExternKindForSoyValue(soyType, extern);
+    }
     javaType = Primitives.wrap(javaType);
     return switch (soyType.getKind()) {
       case INT ->
@@ -571,6 +586,44 @@ class ValidateExternsPass implements CompilerFilePass {
     };
   }
 
+  /**
+   * Returns whether {@code nonNullishSoyType} (the base type after stripping null/undefined) is an
+   * allowed extern kind when represented as a top-level {@link SoyValue} for an undefinable type.
+   * Mirrors the supported kinds in {@link #typesAreCompatible} so disallowed kinds (e.g., {@code
+   * css}, {@code legacy_object_map}, unallowlisted {@code ve}) remain rejected.
+   */
+  private static boolean isAllowedExternKindForSoyValue(
+      SoyType nonNullishSoyType, ExternNode extern) {
+    return switch (nonNullishSoyType.getKind()) {
+      case INT,
+          FLOAT,
+          NUMBER,
+          STRING,
+          BOOL,
+          GBIGINT,
+          UNION,
+          ANY,
+          UNKNOWN,
+          ITERABLE,
+          LIST,
+          SET,
+          MAP,
+          RECORD,
+          MESSAGE,
+          URI,
+          TRUSTED_RESOURCE_URI,
+          ATTRIBUTES,
+          HTML,
+          PROTO,
+          PROTO_ENUM,
+          TEMPLATE,
+          JS ->
+          true;
+      case VE -> isAllowedVeExtern(extern);
+      default -> false;
+    };
+  }
+
   private static TypeReference maybeUnwrapFuture(TypeReference parameterizedType) {
     // Validate after eliminating any Future<> box
     return parameterizedType.arity() == 1
@@ -587,28 +640,38 @@ class ValidateExternsPass implements CompilerFilePass {
               maybeUnwrapFuture(parameterizedType.getParameter(0)),
               abstractIterableType.getElementType(),
               extern,
-              mode);
+              mode,
+              TypeContext.NESTED);
     } else if (soyType instanceof AbstractMapType abstractMapType) {
       return parameterizedType.arity() == 2
           && typesAreCompatible(
               // We don't allow futures in map key position
-              parameterizedType.getParameter(0), abstractMapType.getKeyType(), extern, mode)
+              parameterizedType.getParameter(0),
+              abstractMapType.getKeyType(),
+              extern,
+              mode,
+              TypeContext.NESTED)
           && typesAreCompatible(
               maybeUnwrapFuture(parameterizedType.getParameter(1)),
               abstractMapType.getValueType(),
               extern,
-              mode);
+              mode,
+              TypeContext.NESTED);
     } else if (soyType instanceof RecordType recordType) {
       return parameterizedType.arity() == 2
           // We don't allow futures in record key position
           && typesAreCompatible(
-              parameterizedType.getParameter(0), StringType.getInstance(), extern, mode)
+              parameterizedType.getParameter(0),
+              StringType.getInstance(),
+              extern,
+              mode,
+              TypeContext.NESTED)
           && typesAreCompatible(
               maybeUnwrapFuture(parameterizedType.getParameter(1)),
               SoyTypes.getRecordMembersType(recordType),
               extern,
               mode,
-              true);
+              TypeContext.RECORD_MEMBER);
     } else {
       throw new AssertionError();
     }
@@ -646,7 +709,8 @@ class ValidateExternsPass implements CompilerFilePass {
           TypeReference.create(method.getGenericReturnType()),
           functionType.getReturnType(),
           extern,
-          Mode.EXTENDS)) {
+          Mode.EXTENDS,
+          TypeContext.NESTED)) {
         return false;
       }
       for (int i = 0; i < method.getGenericParameterTypes().length; i++) {
@@ -659,7 +723,8 @@ class ValidateExternsPass implements CompilerFilePass {
             TypeReference.create(method.getGenericParameterTypes()[i]),
             functionType.getParameters().get(i).getType(),
             extern,
-            Mode.SUPER)) {
+            Mode.SUPER,
+            TypeContext.NESTED)) {
           return false;
         }
       }
