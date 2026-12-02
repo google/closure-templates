@@ -147,13 +147,10 @@ import com.google.template.soy.soytree.defn.TemplateParam;
 import com.google.template.soy.types.BoolType;
 import com.google.template.soy.types.FloatType;
 import com.google.template.soy.types.FunctionType;
-import com.google.template.soy.types.IterableType;
 import com.google.template.soy.types.ListType;
-import com.google.template.soy.types.MessageType;
 import com.google.template.soy.types.MutableListType;
 import com.google.template.soy.types.MutableMapType;
 import com.google.template.soy.types.SetType;
-import com.google.template.soy.types.SoyProtoEnumType;
 import com.google.template.soy.types.SoyProtoType;
 import com.google.template.soy.types.SoyType;
 import com.google.template.soy.types.SoyTypes;
@@ -1421,7 +1418,7 @@ final class ExpressionCompiler {
     SoyExpression visitParam(VarRefNode varRef, TemplateParam param) {
       Expression expression = parameters.getParam(param);
       return expression instanceof SoyExpression
-          ? (SoyExpression) expression
+          ? propagateSoyType(varRef.getType(), (SoyExpression) expression)
           : resolveVarRefNode(varRef, expression);
     }
 
@@ -1538,8 +1535,19 @@ final class ExpressionCompiler {
     SoyExpression visitLetNodeVar(VarRefNode varRef, LocalVar local) {
       Expression expression = parameters.getLocal(local);
       return expression instanceof SoyExpression
-          ? (SoyExpression) expression
+          ? propagateSoyType(varRef.getType(), (SoyExpression) expression)
           : resolveVarRefNode(varRef, expression);
+    }
+
+    private static SoyExpression propagateSoyType(SoyType varType, SoyExpression expression) {
+      if (expression.isBoxed()
+          // Skip redundant wrapping when the SoyType already matches.
+          && !varType.equals(expression.soyType())
+          // Only narrow (never widen or coerce) the expression's runtime SoyType.
+          && expression.soyType().isAssignableFromStrict(varType)) {
+        return SoyExpression.forSoyValue(varType, expression);
+      }
+      return expression;
     }
 
     @Override
@@ -2318,28 +2326,14 @@ final class ExpressionCompiler {
         return soyExpression.unboxAsStringOrJavaNull();
       } else if (javaType.equals(Type.DOUBLE_TYPE)) {
         return soyExpression.coerceToDouble().unboxAsDouble();
+      } else if (javaType.equals(BytecodeUtils.SOY_VALUE_TYPE)) {
+        return soyExpression.box();
+      } else if (runtimeType.isKnownProtoOrUnionOfProtos()) {
+        return soyExpression.unboxAsMessageOrJavaNull(javaType);
+      } else if (runtimeType.isKnownListOrUnionOfLists()) {
+        return soyExpression.unboxAsListOrJavaNull();
       } else if (javaType.getSort() == Type.OBJECT) {
-        SoyType nonNullableType = SoyTypes.excludeNullish(type);
-        if (SoyTypes.isUnknownOrAny(nonNullableType)) {
-          return soyExpression.boxWithSoyNullAsJavaNull();
-        } else if (nonNullableType instanceof SoyProtoType) {
-          return soyExpression.unboxAsMessageOrJavaNull(
-              ProtoUtils.messageRuntimeType(((SoyProtoType) nonNullableType).getDescriptor())
-                  .type());
-        } else if (MessageType.getInstance().isAssignableFromStrict(nonNullableType)) {
-          return soyExpression.unboxAsMessageOrJavaNull(BytecodeUtils.MESSAGE_TYPE);
-        } else if (SoyProtoEnumType.ANY_ENUM.isAssignableFromStrict(type)) {
-          // TODO(b/217186858): support nullable proto enum parameters.
-          return soyExpression.unboxAsLong();
-        } else if (ListType.ANY_LIST.isAssignableFromStrict(nonNullableType)) {
-          return soyExpression.unboxAsListOrJavaNull();
-        } else if (IterableType.ANY_ITERABLE.isAssignableFromStrict(nonNullableType)) {
-          return soyExpression.box().checkedCast(BytecodeUtils.SOY_ITERABLE_TYPE);
-        } else if (javaType.equals(BytecodeUtils.SOY_VALUE_TYPE)) {
-          return soyExpression.box().checkedCast(javaType);
-        } else {
-          return soyExpression.boxWithSoyNullishAsJavaNull().checkedCast(javaType);
-        }
+        return soyExpression.boxWithSoyNullishAsJavaNull().checkedCast(javaType);
       } else {
         return soyExpression;
       }
