@@ -1421,7 +1421,7 @@ final class ExpressionCompiler {
     SoyExpression visitParam(VarRefNode varRef, TemplateParam param) {
       Expression expression = parameters.getParam(param);
       return expression instanceof SoyExpression
-          ? (SoyExpression) expression
+          ? propagateSoyType(varRef.getType(), (SoyExpression) expression)
           : resolveVarRefNode(varRef, expression);
     }
 
@@ -1538,8 +1538,19 @@ final class ExpressionCompiler {
     SoyExpression visitLetNodeVar(VarRefNode varRef, LocalVar local) {
       Expression expression = parameters.getLocal(local);
       return expression instanceof SoyExpression
-          ? (SoyExpression) expression
+          ? propagateSoyType(varRef.getType(), (SoyExpression) expression)
           : resolveVarRefNode(varRef, expression);
+    }
+
+    private static SoyExpression propagateSoyType(SoyType varType, SoyExpression expression) {
+      if (expression.isBoxed()
+          // Skip redundant wrapping when the SoyType already matches.
+          && !varType.equals(expression.soyType())
+          // Only narrow (never widen or coerce) the expression's runtime SoyType.
+          && expression.soyType().isAssignableFromStrict(varType)) {
+        return SoyExpression.forSoyValue(varType, expression);
+      }
+      return expression;
     }
 
     @Override
