@@ -630,9 +630,11 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
    */
   private static Expression asSwitchableInt(SoyExpression switchExpr, Object[] switchKeys) {
     // We need to coerce the switchExpr to an int value. Use an invokedynamic bootstrap to manage a
-    // hash of string to case
+    // hash of string to case. Only unbox nullable strings when all switch keys are strings;
+    // otherwise nullish cases (NullData/UndefinedData) would fail to match Java null.
+    boolean allStringKeys = Arrays.stream(switchKeys).allMatch(String.class::isInstance);
     SoyExpression stringKey =
-        switchExpr.soyRuntimeType().assignableToNullableString()
+        allStringKeys && switchExpr.soyRuntimeType().assignableToNullableString()
             ? switchExpr.unboxAsStringOrJavaNull()
             : switchExpr.box();
     return new Expression(Type.INT_TYPE) {
