@@ -20,11 +20,14 @@ import com.google.auto.value.AutoValue;
 import com.google.common.base.Preconditions;
 import com.google.common.base.VerifyException;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.template.soy.base.internal.FunctionalInterfaceUtil;
 import com.google.template.soy.data.LoggingAdvisingAppendable;
 import com.google.template.soy.data.SoyValue;
 import com.google.template.soy.data.SoyValueConverter;
+import com.google.template.soy.data.SoyValueUnconverter;
 import com.google.template.soy.data.restricted.UndefinedData;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandleProxies;
@@ -35,6 +38,7 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 /** Runtime type for function pointers. */
 @AutoValue
@@ -219,12 +223,42 @@ public abstract class JbcSrcFunctionValue extends SoyValue {
 
   /** Adapt return value of Soy extern to what Java expects. */
   public static Object adaptReturn(Object val, Class<?> returnType) {
+    if (val instanceof SoyValue sv) {
+      if (sv.isNullish()) {
+        if (!sv.isNull() && returnType.isInstance(sv)) {
+          return sv;
+        }
+        return null;
+      }
+      if (returnType != Object.class && returnType.isInstance(sv)) {
+        return sv;
+      }
+      val = SoyValueUnconverter.unconvert(sv);
+    }
+    if (val == null) {
+      return null;
+    }
     // TODO(b/407056315): This is probably incomplete.
     if (returnType == int.class || returnType == Integer.class) {
       return ((Number) val).intValue();
     }
     if (returnType == float.class || returnType == Float.class) {
       return ((Number) val).floatValue();
+    }
+    if (returnType == double.class || returnType == Double.class) {
+      return ((Number) val).doubleValue();
+    }
+    if (returnType == long.class || returnType == Long.class) {
+      return ((Number) val).longValue();
+    }
+    if (returnType == ImmutableList.class && val instanceof Iterable<?> iterable) {
+      return ImmutableList.copyOf(iterable);
+    }
+    if (returnType == ImmutableSet.class && val instanceof Iterable<?> iterable) {
+      return ImmutableSet.copyOf(iterable);
+    }
+    if (returnType == ImmutableMap.class && val instanceof Map<?, ?> map) {
+      return ImmutableMap.copyOf(map);
     }
     return val;
   }
