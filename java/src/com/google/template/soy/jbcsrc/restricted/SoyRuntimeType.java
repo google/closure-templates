@@ -97,9 +97,9 @@ public abstract class SoyRuntimeType {
         return new PrimitiveSoyType(soyType, BytecodeUtils.SET_TYPE);
       case UNION:
         {
-          // unions generally don't have a unique unboxed runtime type except in 2 special cases
-          // 1. nullable reference types can be unboxed.
-          // 2. if all members of the union have the same runtimeType then we can use that
+          // unions generally don't have a unique unboxed runtime type, except when all members have
+          // the same unboxed runtimeType. Unions containing null or undefined are never unboxed,
+          // since those types have no unboxed runtime type (see the NULL and UNDEFINED cases).
           SoyType nonNullType = SoyTypes.tryExcludeNullish(soyType);
           if (!nonNullType.equals(soyType)) {
             return null;
@@ -299,9 +299,6 @@ public abstract class SoyRuntimeType {
       if (isBoxed()) {
         return getBoxedType(newSoyType);
       } else {
-        // no need to check the return value. This is only used for adding/removing null.
-        // If we are a primitive type then there must be another primitive type that is the same
-        // but non-nullable (or nullable).
         return getUnboxedType(newSoyType).get();
       }
     }
