@@ -218,39 +218,38 @@ final class RewriteElementAttributePass implements CompilerFileSetPass {
     ImmutableSet.Builder<String> foundNormalAttr = ImmutableSet.builder();
     SoyTreeUtils.allNodesOfType(openTagNode, HtmlAttributeNode.class)
         .filter(attr -> attr.getStaticKey() != null)
-        .forEach(
-            attrNode -> {
-              String attrKey = attrNode.getStaticKey();
-              if (attrKey.equals(AddDebugAttributesPass.DATA_DEBUG_SOY)) {
-                return;
-              }
-              // Remove the @ at the beginning of the attribute.
-              boolean isSoyAttr = attrNode.isSoyAttr();
-              String attrName = isSoyAttr ? attrKey.substring(1) : attrKey;
+        .forEach(attrNode -> {
+          String attrKey = attrNode.getStaticKey();
+          if (attrKey.equals(AddDebugAttributesPass.DATA_DEBUG_SOY)) {
+            return;
+          }
+          // Remove the @ at the beginning of the attribute.
+          boolean isSoyAttr = attrNode.isSoyAttr();
+          String attrName = isSoyAttr ? attrKey.substring(1) : attrKey;
 
-              if (!isSoyAttr) {
-                foundNormalAttr.add(attrName);
-                return;
-              }
+          if (!isSoyAttr) {
+            foundNormalAttr.add(attrName);
+            return;
+          }
 
-              if (!attrs.containsKey(attrName)) {
-                return;
-              }
+          if (!attrs.containsKey(attrName)) {
+            return;
+          }
 
-              AttrParam attr = attrs.get(attrName);
-              if (!TemplateType.Parameter.isValidAttrName(attrName)) {
-                errorReporter.report(
-                    attr.getSourceLocation(), MoreCallValidationsPass.BAD_ATTRIBUTE_NAME);
-              }
+          AttrParam attr = attrs.get(attrName);
+          if (!TemplateType.Parameter.isValidAttrName(attrName)) {
+            errorReporter.report(
+                attr.getSourceLocation(), MoreCallValidationsPass.BAD_ATTRIBUTE_NAME);
+          }
 
-              attrNode
-                  .getParent()
-                  .replaceChild(
-                      attrNode,
-                      !isConcatenatedAttribute(attrNode) || !attrNode.hasValue()
-                          ? noConcatRewrite(attrNode, attr, id, unknown)
-                          : concatRewrite(openTagNode, attrNode, attr, id, unknown));
-            });
+          attrNode
+              .getParent()
+              .replaceChild(
+                  attrNode,
+                  !isConcatenatedAttribute(attrNode) || !attrNode.hasValue()
+                      ? noConcatRewrite(attrNode, attr, id, unknown)
+                      : concatRewrite(openTagNode, attrNode, attr, id, unknown));
+        });
     // This param is added unconditionally because TemplateType expects it to be populated. However,
     // outside of IDOM this is unused.
     NamedTypeNode typeNode = NamedTypeNode.create(unknown, "string");

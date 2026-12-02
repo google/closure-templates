@@ -184,45 +184,40 @@ final class ValidateElementAttributePass implements CompilerFileSetPass {
     ImmutableSet.Builder<String> foundNormalAttr = ImmutableSet.builder();
     SoyTreeUtils.allNodesOfType(openTagNode, HtmlAttributeNode.class)
         .filter(attr -> attr.getStaticKey() != null)
-        .forEach(
-            attrNode -> {
-              String attrKey = attrNode.getStaticKey();
-              if (attrKey.equals(AddDebugAttributesPass.DATA_DEBUG_SOY)) {
-                return;
-              }
-              // Remove the @ at the beginning of the attribute.
-              boolean isSoyAttr = attrNode.isSoyAttr();
-              String attrName = isSoyAttr ? attrKey.substring(1) : attrKey;
+        .forEach(attrNode -> {
+          String attrKey = attrNode.getStaticKey();
+          if (attrKey.equals(AddDebugAttributesPass.DATA_DEBUG_SOY)) {
+            return;
+          }
+          // Remove the @ at the beginning of the attribute.
+          boolean isSoyAttr = attrNode.isSoyAttr();
+          String attrName = isSoyAttr ? attrKey.substring(1) : attrKey;
 
-              if (!isSoyAttr) {
-                foundNormalAttr.add(attrName);
+          if (!isSoyAttr) {
+            foundNormalAttr.add(attrName);
 
-                // e.g. Not allowed to write aria-label= if @aria-label is in scope.
-                if (attrs.containsKey(attrName)) {
-                  errorReporter.report(
-                      attrNode.getSourceLocation(), PLAIN_ATTRIBUTE, "@" + attrName);
-                }
-                return;
-              }
+            // e.g. Not allowed to write aria-label= if @aria-label is in scope.
+            if (attrs.containsKey(attrName)) {
+              errorReporter.report(attrNode.getSourceLocation(), PLAIN_ATTRIBUTE, "@" + attrName);
+            }
+            return;
+          }
 
-              if (!attrs.containsKey(attrName)) {
-                String didYouMeanMessage = SoyErrors.getDidYouMeanMessage(attrs.keySet(), attrName);
-                errorReporter.report(
-                    attrNode.getSourceLocation(),
-                    UNRECOGNIZED_ATTRIBUTE,
-                    attrName,
-                    didYouMeanMessage);
-                return;
-              }
+          if (!attrs.containsKey(attrName)) {
+            String didYouMeanMessage = SoyErrors.getDidYouMeanMessage(attrs.keySet(), attrName);
+            errorReporter.report(
+                attrNode.getSourceLocation(), UNRECOGNIZED_ATTRIBUTE, attrName, didYouMeanMessage);
+            return;
+          }
 
-              AttrParam attr = attrs.get(attrName);
-              unseenParams.remove(attr);
+          AttrParam attr = attrs.get(attrName);
+          unseenParams.remove(attr);
 
-              if (attrNode.hasValue() && attr.isRequired()) {
-                errorReporter.report(
-                    attrNode.getSourceLocation(), ATTRIBUTE_NOT_REQUIRED, attr.getAttrName());
-              }
-            });
+          if (attrNode.hasValue() && attr.isRequired()) {
+            errorReporter.report(
+                attrNode.getSourceLocation(), ATTRIBUTE_NOT_REQUIRED, attr.getAttrName());
+          }
+        });
 
     if (templateNode.getAllowExtraAttributes()) {
       String delegateTemplateName = getDelegateCall(templateNode);
