@@ -27,6 +27,7 @@ import static com.google.template.soy.jbcsrc.TemplateTester.assertThatTemplateBo
 import static com.google.template.soy.jbcsrc.TemplateTester.getDefaultContext;
 import static com.google.template.soy.jbcsrc.TemplateTester.getDefaultContextWithDebugInfo;
 import static java.util.Arrays.stream;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 
 import com.google.common.base.Joiner;
@@ -1572,5 +1573,48 @@ public class BytecodeCompilerTest {
     SoySauce sauce = new SoySauceBuilder().withClassLoader(loader).build();
     assertThat(sauce.renderTemplate("ns.main").renderHtml().get().toString())
         .isEqualTo("1true, 2true, 3true, 4true, 5false+F, 6true+F,");
+  }
+
+  @Test
+  public void testTypedConstant_intToNumber() {
+    // TODO(b/593155557): Remove assertThrows after fixing constants compiler crash from coercing
+    // int to number.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            assertThatFile(
+                    "{namespace ns}", "{const X: number = 5 /}", "{template foo}{X}{/template}")
+                .rendersAs("5"));
+  }
+
+  @Test
+  public void testTypedConstant_renderContextIntToNumber() {
+    // TODO(b/593155557): Remove assertThrows after fixing constants compiler crash from coercing
+    // int to number.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            assertThatFile(
+                    "{namespace ns}",
+                    "{const A = 5 /}",
+                    "{const B: number = A /}",
+                    "{template foo}{B}{/template}")
+                .rendersAs("5"));
+  }
+
+  @Test
+  public void testTypedConstant_unboxedToBoxed() {
+    // TODO(b/593155557): Remove assertThrows after fixing constants compiler crash from boxing
+    // unboxed initializers.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            assertThatFile(
+                    "{namespace ns}",
+                    "{const X: any = 5 /}",
+                    "{const Y: int|string = 5 /}",
+                    "{const Z: iterable<int> = [1, 2] /}",
+                    "{template foo}{X},{Y},{for $i in Z}{$i}{/for}{/template}")
+                .rendersAs("5,5,12"));
   }
 }

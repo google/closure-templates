@@ -18,6 +18,7 @@ package com.google.template.soy.jbcsrc;
 
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.template.soy.jbcsrc.TemplateTester.getDefaultContext;
+import static org.junit.Assert.assertThrows;
 
 import com.google.common.base.Joiner;
 import com.google.common.collect.ImmutableMap;
@@ -77,6 +78,33 @@ public final class ProtoSupportTest {
             ImmutableMap.of(
                 "proto",
                 KvPair.newBuilder().setKey("key").setValue("value").setAnotherValue(3).build()));
+  }
+
+  @Test
+  public void testTypedConstant_protoToMessage() {
+    // TODO(b/593155557): Remove assertThrows after fixing constants compiler crash from assigning
+    // proto to Message.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            assertThatFileContent(
+                    "{const M: Message = ExampleExtendable(someString: 'a') /}",
+                    "{template foo}{M == M}{/template}")
+                .rendersAs("true"));
+  }
+
+  @Test
+  public void testTypedConstant_boxedProtoToMessage() {
+    // TODO(b/593155557): Remove assertThrows after fixing constants compiler crash from unboxing
+    // boxed Message.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            assertThatFileContent(
+                    "{const FLAG = true /}",
+                    "{const M: Message = FLAG ? ExampleExtendable(someString: 'a') : KvPair() /}",
+                    "{template foo}{M == M}{/template}")
+                .rendersAs("true"));
   }
 
   private CompiledTemplateSubject assertThatTemplateBody(String... body) {
