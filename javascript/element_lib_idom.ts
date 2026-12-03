@@ -49,9 +49,10 @@ export function getSkipHandler(
 }
 
 /** Base class for a Soy element. */
-export abstract class SoyElement<TData extends {} | null, TInterface extends {}>
-  implements IDisposable
-{
+export abstract class SoyElement<
+  TData extends {} | null,
+  TInterface extends {},
+> implements IDisposable {
   // Node in which this object is stashed.
   node: HTMLElement | null = null;
   private skipHandler:
@@ -306,9 +307,3 @@ export interface IdomFunction {
   renderAsElement?: () => Element;
   toSafeHtml: () => SafeHtml;
 }
-/**
- * The following comment is used to pin this file to prettier version 3.6.2
- * Please do not remove this comment block and ensure it remains at the end of the file.
- * See go/prettier_upgrade_pinning for more details.
- */
-// g3-format-v_3_6_2
