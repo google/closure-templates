@@ -207,6 +207,7 @@ import com.google.template.soy.soytree.SwitchDefaultNode;
 import com.google.template.soy.soytree.SwitchNode;
 import com.google.template.soy.soytree.TemplateNode;
 import com.google.template.soy.soytree.TypeDefNode;
+import com.google.template.soy.soytree.WhileNode;
 import com.google.template.soy.soytree.defn.SymbolVar;
 import com.google.template.soy.soytree.defn.SymbolVar.SymbolKind;
 import com.google.template.soy.soytree.defn.TemplateHeaderVarDefn;
@@ -1280,6 +1281,9 @@ final class ResolveExpressionTypesPass extends AbstractTopologicallyOrderedPass 
         }
       }
       substitutions.restore(savedSubstitutionState);
+      if (inAutoExtern) {
+        substitutions.invalidate(findAssignedVars(node));
+      }
     }
 
     private final SoyType allowedSwitchTypes =
@@ -1365,6 +1369,9 @@ final class ResolveExpressionTypesPass extends AbstractTopologicallyOrderedPass 
         }
       }
       substitutions.restore(savedSubstitutionState);
+      if (inAutoExtern) {
+        substitutions.invalidate(findAssignedVars(node));
+      }
     }
 
     @Override
@@ -1376,7 +1383,18 @@ final class ResolveExpressionTypesPass extends AbstractTopologicallyOrderedPass 
         // Set the type of the optional index to integer.
         node.getIndexVar().setType(IntType.getInstance());
       }
+      if (inAutoExtern) {
+        substitutions.invalidate(findAssignedVars(node));
+      }
       visitChildren(node);
+    }
+
+    @Override
+    protected void visitWhileNode(WhileNode node) {
+      if (inAutoExtern) {
+        substitutions.invalidate(findAssignedVars(node));
+      }
+      super.visitWhileNode(node);
     }
 
     @Override
@@ -1432,12 +1450,23 @@ final class ResolveExpressionTypesPass extends AbstractTopologicallyOrderedPass 
       super.visitAssignmentNode(node);
       ExprNode lhs = node.getLhs().getRoot();
       if (lhs instanceof VarRefNode varRefNode) {
-        SoyType to = varRefNode.getDefnDecl().type();
+        VarDefn defn = varRefNode.getDefnDecl();
+        SoyType to = defn.type();
         SoyType from = maybeCoerceType(node.getRhs().getRoot(), to);
         if (!to.isAssignableFromStrict(from)) {
           errorReporter.report(node.getSourceLocation(), INVALID_ASSIGNMENT_TYPES, to, from);
         }
+        substitutions.invalidate(ImmutableSet.of(defn));
       }
+    }
+
+    private static ImmutableSet<VarDefn> findAssignedVars(SoyNode node) {
+      return SoyTreeUtils.allNodesOfType(node, AssignmentNode.class)
+          .map(assign -> assign.getLhs().getRoot())
+          .filter(VarRefNode.class::isInstance)
+          .map(lhs -> ((VarRefNode) lhs).getDefnDecl())
+          .filter(Objects::nonNull)
+          .collect(toImmutableSet());
     }
 
     @Override

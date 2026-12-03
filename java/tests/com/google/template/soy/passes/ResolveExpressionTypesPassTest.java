@@ -1938,6 +1938,215 @@ public final class ResolveExpressionTypesPassTest {
             + "{/template}\n");
   }
 
+  @Test
+  public void testAutoImplAssignmentInvalidatesTypeNarrowing() {
+    SoyFileSetNode soyTree =
+        SoyFileSetParserBuilder.forFileContents(
+                """
+                {namespace ns}
+
+                {extern assignInIf: (p: string|undefined, other: string|undefined) => string}
+                  {autoimpl}
+                    {if $p == null}
+                      {eval assertType('undefined', $p)}
+                      {assign $p = $other /}
+                      {eval assertType('string|undefined', $p)}
+                      {if $p}
+                        {eval assertType('string', $p)}
+                        {return $p /}
+                      {/if}
+                    {/if}
+                    {return '' /}
+                  {/autoimpl}
+                {/extern}
+
+                {extern assignInvalidatesFieldNarrowing:
+                    (r: [k: string|undefined], other: [k: string|undefined]) => string}
+                  {autoimpl}
+                    {if $r.k}
+                      {eval assertType('string', $r.k)}
+                      {assign $r = $other /}
+                      {eval assertType('string|undefined', $r.k)}
+                    {/if}
+                    {return '' /}
+                  {/autoimpl}
+                {/extern}
+
+                {extern assignInSwitch: (s: string|int|undefined, other: string|int|undefined) => int}
+                  {autoimpl}
+                    {switch $s}
+                      {case 'a'}
+                        {eval assertType('string', $s)}
+                        {assign $s = $other /}
+                        {eval assertType('int|string|undefined', $s)}
+                        {return 1 /}
+                      {default}
+                        {return 0 /}
+                    {/switch}
+                  {/autoimpl}
+                {/extern}
+
+                {extern assignPreservesUnrelatedSubstitutions: (
+                    p: string|undefined,
+                    q: string|undefined,
+                    r: string|undefined,
+                    other: int) => string}
+                  {autoimpl}
+                    {if $p}
+                      {if $q}
+                        {if $r}
+                          {assign $other = 1 /}
+                          {eval assertType('string', $p)}
+                          {eval assertType('string', $q)}
+                          {eval assertType('string', $r)}
+                          {assign $q = undefined /}
+                          {eval assertType('string', $p)}
+                          {eval assertType('string|undefined', $q)}
+                          {eval assertType('string', $r)}
+                          {assign $p = undefined /}
+                          {eval assertType('string|undefined', $p)}
+                          {eval assertType('string', $r)}
+                        {/if}
+                      {/if}
+                    {/if}
+                    {return '' /}
+                  {/autoimpl}
+                {/extern}
+                """)
+            .addSoyFunction(ASSERT_TYPE_FUNCTION)
+            .typeRegistry(typeRegistry)
+            .parse()
+            .fileSet();
+    assertTypes(soyTree);
+  }
+
+  @Test
+  public void testAutoImplAssignmentInBranchInvalidatesOuterNarrowing() {
+    SoyFileSetNode soyTree =
+        SoyFileSetParserBuilder.forFileContents(
+                """
+                {namespace ns}
+
+                {extern assignInNestedIf: (p: string|undefined, q: string|undefined, cond: bool) => string}
+                  {autoimpl}
+                    {if $p && $q}
+                      {if $cond}
+                        {assign $p = undefined /}
+                      {else}
+                        {eval assertType('string', $p)}
+                      {/if}
+                      {eval assertType('string|undefined', $p)}
+                      {eval assertType('string', $q)}
+                    {/if}
+                    {return '' /}
+                  {/autoimpl}
+                {/extern}
+
+                {extern assignInNestedSwitch: (p: string|undefined, q: string|undefined, n: int) => string}
+                  {autoimpl}
+                    {if $p && $q}
+                      {switch $n}
+                        {case 1}
+                          {assign $p = undefined /}
+                        {case 2}
+                          {eval assertType('string', $p)}
+                      {/switch}
+                      {eval assertType('string|undefined', $p)}
+                      {eval assertType('string', $q)}
+                    {/if}
+                    {return '' /}
+                  {/autoimpl}
+                {/extern}
+                """)
+            .addSoyFunction(ASSERT_TYPE_FUNCTION)
+            .typeRegistry(typeRegistry)
+            .parse()
+            .fileSet();
+    assertTypes(soyTree);
+  }
+
+  @Test
+  public void testAutoImplAssignmentInLoopInvalidatesPreLoopNarrowing() {
+    SoyFileSetNode soyTree =
+        SoyFileSetParserBuilder.forFileContents(
+                """
+                {namespace ns}
+
+                {extern assignInWhile: (p: string|undefined, q: string|undefined) => string}
+                  {autoimpl}
+                    {if $p && $q}
+                      {while $p != null}
+                        {eval assertType('string|undefined', $p)}
+                        {eval assertType('string', $q)}
+                        {if $p}
+                          {eval assertType('string', $p)}
+                          {assign $p = undefined /}
+                          {eval assertType('string|undefined', $p)}
+                        {/if}
+                      {/while}
+                      {eval assertType('string|undefined', $p)}
+                      {eval assertType('string', $q)}
+                    {/if}
+                    {return '' /}
+                  {/autoimpl}
+                {/extern}
+
+                {extern assignInFor:
+                    (p: string|undefined, items: list<string>|undefined) => string}
+                  {autoimpl}
+                    {if $p && $items}
+                      {for $item in $items}
+                        {eval assertType('string|undefined', $p)}
+                        {assign $p = undefined /}
+                      {/for}
+                      {eval assertType('string|undefined', $p)}
+                    {/if}
+                    {return '' /}
+                  {/autoimpl}
+                {/extern}
+                """)
+            .addSoyFunction(ASSERT_TYPE_FUNCTION)
+            .typeRegistry(typeRegistry)
+            .parse()
+            .fileSet();
+    assertTypes(soyTree);
+  }
+
+  @Test
+  public void testAutoImplAssignmentPreventsStaleMethodCall() {
+    assertResolveExpressionTypesFails(
+        "Method 'substring' does not exist on type 'int|string'.",
+        """
+        {namespace ns}
+        {extern staleNarrow: (p: string|int) => string}
+          {autoimpl}
+            {if $p instanceof string}
+              {assign $p = 1 /}
+              {eval $p.substring(0)}
+            {/if}
+            {return '' /}
+          {/autoimpl}
+        {/extern}
+        """);
+
+    // Reassignment in a {while} body also invalidates pre-loop narrowing for the {while} condition.
+    assertResolveExpressionTypesFails(
+        "Method 'substring' does not exist on type 'int|string'.",
+        """
+        {namespace ns}
+        {extern staleWhileCondition: (p: string|int) => string}
+          {autoimpl}
+            {if $p instanceof string}
+              {while $p.substring(0) != ''}
+                {assign $p = 1 /}
+              {/while}
+            {/if}
+            {return '' /}
+          {/autoimpl}
+        {/extern}
+        """);
+  }
+
   private void assertTypes(String... lines) {
     SoyFileSetNode soyTree =
         SoyFileSetParserBuilder.forFileContents(constructFileSource(lines))

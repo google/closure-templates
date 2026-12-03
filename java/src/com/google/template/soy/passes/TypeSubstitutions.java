@@ -20,12 +20,18 @@ import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
 import com.google.template.soy.exprtree.ExprEquivalence;
 import com.google.template.soy.exprtree.ExprNode;
+import com.google.template.soy.exprtree.VarDefn;
+import com.google.template.soy.exprtree.VarRefNode;
+import com.google.template.soy.soytree.SoyTreeUtils;
 import com.google.template.soy.types.FloatType;
 import com.google.template.soy.types.IntType;
 import com.google.template.soy.types.NumberType;
 import com.google.template.soy.types.SoyType;
 import com.google.template.soy.types.SoyTypes;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.annotation.Nullable;
 
 /** Class that is used to temporarily substitute the type of a variable. */
@@ -113,6 +119,39 @@ final class TypeSubstitutions {
 
   void restore(Checkpoint checkpoint) {
     this.substitutions = checkpoint.vector;
+  }
+
+  /**
+   * Drops active substitutions whose expressions reference any variable in {@code vars}, without
+   * mutating existing checkpoints.
+   */
+  void invalidate(Set<VarDefn> vars) {
+    if (vars.isEmpty() || substitutions == null) {
+      return;
+    }
+    List<Vector> kept = new ArrayList<>();
+    boolean changed = false;
+    for (Vector curr = substitutions; curr != null; curr = curr.parent) {
+      if (referencesAnyVar(curr.expression, vars)) {
+        changed = true;
+      } else {
+        kept.add(curr);
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    Vector result = null;
+    for (int i = kept.size() - 1; i >= 0; i--) {
+      Vector curr = kept.get(i);
+      result = result == curr.parent ? curr : new Vector(result, curr.expression, curr.type);
+    }
+    substitutions = result;
+  }
+
+  private static boolean referencesAnyVar(ExprNode expr, Set<VarDefn> vars) {
+    return SoyTreeUtils.allNodesOfType(expr, VarRefNode.class)
+        .anyMatch(varRef -> varRef.getDefnDecl() != null && vars.contains(varRef.getDefnDecl()));
   }
 
   /**
