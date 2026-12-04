@@ -1373,11 +1373,11 @@ public final class EscapingConventions {
       super(
           /* valueFilter= */ Pattern.compile(
               "^"
-                  // Disallow on* and src* attribute names.
-                  + "(?!on|src|"
+                  // Disallow on* attribute names.
+                  + "(?!on|"
                   // Disallow specific other attribute names.
                   + "(?:action|archive|background|cite|classid|codebase|content|data|dsync|href"
-                  + "|http-equiv|longdesc|style|usemap)\\s*$)"
+                  + "|http-equiv|longdesc|src|srcdoc|style|usemap)\\s*$)"
                   + "(?:"
                   // Must match letters
                   + "[a-z0-9_$:-]*"

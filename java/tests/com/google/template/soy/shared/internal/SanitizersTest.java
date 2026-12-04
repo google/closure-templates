@@ -207,11 +207,15 @@ public class SanitizersTest {
     assertThat(Sanitizers.filterHtmlAttributes("data-foo")).isEqualTo("data-foo");
     assertThat(Sanitizers.filterHtmlAttributes("hamburger")).isEqualTo("hamburger");
     assertThat(Sanitizers.filterHtmlAttributes("action-packed")).isEqualTo("action-packed");
+    assertThat(Sanitizers.filterHtmlAttributes("srcset")).isEqualTo("srcset");
+    assertThat(Sanitizers.filterHtmlAttributes("srclang")).isEqualTo("srclang");
     assertThat(Sanitizers.filterHtmlAttributes(StringData.forValue("dir"))).isEqualTo("dir");
     assertThat(Sanitizers.filterHtmlAttributes("><script>alert('foo')</script")).isEqualTo("zSoyz");
     assertThat(Sanitizers.filterHtmlAttributes("style")).isEqualTo("zSoyz");
     assertThat(Sanitizers.filterHtmlAttributes("onclick")).isEqualTo("zSoyz");
     assertThat(Sanitizers.filterHtmlAttributes("href")).isEqualTo("zSoyz");
+    assertThat(Sanitizers.filterHtmlAttributes("src")).isEqualTo("zSoyz");
+    assertThat(Sanitizers.filterHtmlAttributes("srcdoc")).isEqualTo("zSoyz");
 
     assertThat(
             Sanitizers.filterHtmlAttributes(
