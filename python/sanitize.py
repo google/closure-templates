@@ -338,6 +338,11 @@ def escape_js_value(value):
   if js is not None:
     return js
 
+  # bool is a subclass of int, so it must be handled before the numeric branch
+  # below, which would print Python's True/False.
+  if isinstance(value, bool):
+    return ' true ' if value else ' false '
+
   # We surround values with spaces so that they can't be interpolated into
   # identifiers by accident.
   # We could use parentheses but those might be interpreted as a function call.
