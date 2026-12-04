@@ -18,6 +18,7 @@ package com.google.template.soy.jbcsrc;
 
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
+import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.template.soy.jbcsrc.ExternCompiler.getTypeInfoForJavaImpl;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.FUNCTION_VALUE_TYPE;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.ITERATOR_TYPE;
@@ -25,7 +26,6 @@ import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.LIST_TYPE;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.NULL_POINTER_EXCEPTION_TYPE;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.SOY_VALUE_PROVIDER_TYPE;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.SOY_VALUE_TYPE;
-import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.asImmutableList;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.constant;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.constantRecordProperty;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.firstSoyNonNullish;
@@ -1823,11 +1823,7 @@ final class ExpressionCompiler {
                 node.getType(),
                 baseExpr
                     .checkedCast(FUNCTION_VALUE_TYPE)
-                    .invoke(
-                        MethodRefs.FUNCTION_BIND,
-                        adaptFunctionArgs(
-                            node.getBaseExprChild().getType().asType(FunctionType.class),
-                            node.getParams())));
+                    .invoke(MethodRefs.FUNCTION_BIND, adaptFunctionArgs(node.getParams())));
           case BIND:
             {
               var record = (RecordLiteralNode) node.getChild(1);
@@ -2116,14 +2112,16 @@ final class ExpressionCompiler {
       } else if (fn == FunctionNode.FUNCTION_POINTER) {
         FunctionType functionType = node.getNameExpr().getType().asType(FunctionType.class);
         SoyRuntimeType soyReturnType = ExternCompiler.getRuntimeType(functionType.getReturnType());
+        // TODO(b/407056315): This can all be moved into another bootstrap with invokeDynamic, and
+        //                    relying on MethodHandle.invokeExact.
         Expression obj =
             visit(node.getNameExpr())
                 .checkedCast(FUNCTION_VALUE_TYPE)
                 .invoke(MethodRefs.FUNCTION_WITH_RENDER_CONTEXT, parameters.getRenderContext())
-                .invoke(
-                    MethodRefs.FUNCTION_CALL, adaptFunctionArgs(functionType, node.getParams()));
-        // TODO(b/407056315): This can all be moved into another bootstrap with invokeDynamic, and
-        //                    relying on MethodHandle.invokeExact.
+                .invoke(MethodRefs.FUNCTION_CALL, adaptFunctionArgs(node.getParams()));
+        obj =
+            MethodRefs.FUNCTION_ADAPT_EXTERN_VALUE.invoke(
+                obj, BytecodeUtils.constant(soyReturnType.runtimeType()));
         if (BytecodeUtils.isPrimitive(soyReturnType.runtimeType())) {
           obj = BytecodeUtils.unboxJavaPrimitive(soyReturnType.runtimeType(), obj);
         } else {
@@ -2147,18 +2145,8 @@ final class ExpressionCompiler {
               .checkedSoyCast(node.getType()));
     }
 
-    private Expression adaptFunctionArgs(FunctionType type, List<ExprNode> args) {
-      List<Expression> adaptedArgs = new ArrayList<>(args.size());
-      for (int i = 0; i < args.size(); i++) {
-        ExprNode param = args.get(i);
-        SoyType paramType = type.getParameters().get(i).getType();
-        Expression adapted = adaptExternArg(visit(param), paramType);
-        if (BytecodeUtils.isPrimitive(adapted.resultType())) {
-          adapted = BytecodeUtils.boxJavaPrimitive(adapted);
-        }
-        adaptedArgs.add(adapted);
-      }
-      return asImmutableList(adaptedArgs);
+    private Expression adaptFunctionArgs(List<ExprNode> args) {
+      return asBoxedValueProviderList(args.stream().map(this::visit).collect(toImmutableList()));
     }
 
     private ImmutableList<SoyExpression> visitAllParams(ExprNode.CallableExpr node) {

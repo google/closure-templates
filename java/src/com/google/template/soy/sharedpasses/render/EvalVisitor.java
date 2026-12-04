@@ -1212,8 +1212,10 @@ public class EvalVisitor extends AbstractReturningExprNodeVisitor<SoyValue> {
     TofuJavaValue[] javaValues = new TofuJavaValue[numJavaParams];
     int idx = 0;
     for (Object boundArg : boundArgs) {
-      // There's type checking on binding params, so these should be in bounds.
-      javaValues[idx++] = (TofuJavaValue) boundArg;
+      // You can bind extra params to a pointer, so these might overflow.
+      if (javaValues.length > idx) {
+        javaValues[idx++] = (TofuJavaValue) boundArg;
+      }
     }
     for (TofuJavaValue param : params) {
       // You can pass extra params to a pointer, so these might overflow.

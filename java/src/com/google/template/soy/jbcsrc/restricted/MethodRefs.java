@@ -313,6 +313,8 @@ public final class MethodRefs {
       createNonPure(JbcSrcFunctionValue.class, "bind", ImmutableList.class);
   public static final MethodRef FUNCTION_CALL =
       createNonPure(JbcSrcFunctionValue.class, "call", ImmutableList.class);
+  public static final MethodRef FUNCTION_ADAPT_EXTERN_VALUE =
+      createPure(JbcSrcFunctionValue.class, "adaptExternValue", Object.class, Class.class);
   public static final MethodRef FUNCTION_AS_INSTANCE =
       createNonPure(JbcSrcFunctionValue.class, "asInstance", Class.class);
   public static final MethodRef FUNCTION_WITH_RENDER_CONTEXT =

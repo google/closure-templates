@@ -287,10 +287,9 @@ public class RenderVisitor extends AbstractSoyNodeVisitor<Void> {
     ImmutableList<TemplateParam> externParams = extern.getParamVars();
     int minParams =
         isVarArgs ? externParams.size() : extern.getType().getFirstTrailingUndefinableParamIndex();
+    // Extra arguments from wider function-pointer static types are ignored.
     Preconditions.checkArgument(
-        isVarArgs
-            ? args.size() == externParams.size()
-            : args.size() >= minParams && args.size() <= externParams.size());
+        isVarArgs ? args.size() == externParams.size() : args.size() >= minParams);
     for (int i = 0; i < externParams.size(); i++) {
       this.env.bind(externParams.get(i), i < args.size() ? args.get(i) : UndefinedData.INSTANCE);
     }

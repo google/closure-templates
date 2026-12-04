@@ -20,8 +20,10 @@ import com.google.auto.value.AutoValue;
 import com.google.common.base.Preconditions;
 import com.google.common.base.VerifyException;
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.Iterables;
+import com.google.common.collect.ImmutableSet;
+import com.google.protobuf.Message;
 import com.google.template.soy.base.internal.FunctionalInterfaceUtil;
+import com.google.template.soy.base.internal.NumericCoercions;
 import com.google.template.soy.data.LoggingAdvisingAppendable;
 import com.google.template.soy.data.SoyValue;
 import com.google.template.soy.data.SoyValueConverter;
@@ -32,9 +34,10 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import javax.annotation.Nullable;
 
 /** Runtime type for function pointers. */
 @AutoValue
@@ -72,9 +75,17 @@ public abstract class JbcSrcFunctionValue extends SoyValue {
     if (args.isEmpty()) {
       return this;
     }
-    return create(
-        MethodHandles.insertArguments(
-            getHandle(), hasRenderContext() ? 1 : 0, Iterables.toArray(args, Object.class)));
+    int offset = hasRenderContext() ? 1 : 0;
+    MethodType type = getHandle().type();
+    int count = Math.min(args.size(), type.parameterCount() - offset);
+    if (count <= 0) {
+      return this;
+    }
+    Object[] adapted = new Object[count];
+    for (int i = 0; i < count; i++) {
+      adapted[i] = adaptExternValue(args.get(i), type.parameterType(offset + i));
+    }
+    return create(MethodHandles.insertArguments(getHandle(), offset, adapted));
   }
 
   private boolean hasRenderContext() {
@@ -91,26 +102,28 @@ public abstract class JbcSrcFunctionValue extends SoyValue {
 
   /** Must be boxed because we can't know whether this depends on an async extern. */
   public Object call(ImmutableList<?> args) throws Throwable {
-    int paramCount = getHandle().type().parameterCount();
-    if (args.size() > paramCount) {
-      // Ignore extra arguments.
-      args = args.subList(0, paramCount);
-    } else if (args.size() < paramCount) {
-      List<Object> paddedArgs = new ArrayList<>(paramCount);
-      paddedArgs.addAll(args);
-      for (int i = args.size(); i < paramCount; i++) {
-        Class<?> paramType = getHandle().type().parameterType(i);
-        if (SoyValue.class.isAssignableFrom(paramType)) {
-          paddedArgs.add(UndefinedData.INSTANCE);
-        } else if (!paramType.isPrimitive()) {
-          paddedArgs.add(null);
-        } else {
-          break;
-        }
-      }
-      return getHandle().invokeWithArguments(paddedArgs);
+    MethodType type = getHandle().type();
+    int paramCount = type.parameterCount();
+    int provided = Math.min(args.size(), paramCount);
+    Object[] adapted = new Object[paramCount];
+    int count = 0;
+    for (int i = 0; i < provided; i++) {
+      adapted[count++] = adaptExternValue(args.get(i), type.parameterType(i));
     }
-    return getHandle().invokeWithArguments(args);
+    for (int i = provided; i < paramCount; i++) {
+      Class<?> paramType = type.parameterType(i);
+      if (SoyValue.class.isAssignableFrom(paramType)) {
+        adapted[count++] = UndefinedData.INSTANCE;
+      } else if (!paramType.isPrimitive()) {
+        adapted[count++] = null;
+      } else {
+        break;
+      }
+    }
+    if (count < paramCount) {
+      adapted = Arrays.copyOf(adapted, count);
+    }
+    return getHandle().invokeWithArguments(adapted);
   }
 
   public <T> T asInstance(Class<T> iface) {
@@ -215,6 +228,40 @@ public abstract class JbcSrcFunctionValue extends SoyValue {
       }
     }
     return Preconditions.checkNotNull(method, "%s#%s", clazz.getName(), name);
+  }
+
+  /** Adapts the value to the expected class. */
+  @Nullable
+  public static Object adaptExternValue(@Nullable Object val, Class<?> expected) {
+    if (SoyValue.class.isAssignableFrom(expected)) {
+      return val instanceof SoyValue sv ? sv : SoyValueConverter.INSTANCE.convert(val).resolve();
+    }
+    if (val instanceof SoyValue sv) {
+      if (sv.isNullish() && !expected.isPrimitive()) {
+        return null;
+      }
+      if (expected == String.class) {
+        return sv.stringValue();
+      } else if (expected == boolean.class) {
+        return sv.booleanValue();
+      } else if (expected == long.class) {
+        return sv.longValue();
+      } else if (expected == double.class) {
+        return sv.numberValue();
+      } else if (Message.class.isAssignableFrom(expected)) {
+        return sv.getProto();
+      } else if (expected == List.class) {
+        return sv.asJavaList();
+      } else if (expected == Set.class) {
+        return ImmutableSet.copyOf(sv.javaIterator());
+      }
+    }
+    if (expected == double.class && val instanceof Long l) {
+      return l.doubleValue();
+    } else if (expected == long.class && val instanceof Double d) {
+      return NumericCoercions.safeLong(d);
+    }
+    return val;
   }
 
   /** Adapt return value of Soy extern to what Java expects. */
