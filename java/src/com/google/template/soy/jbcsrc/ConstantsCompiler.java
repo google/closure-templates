@@ -17,7 +17,7 @@
 package com.google.template.soy.jbcsrc;
 
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.boxJavaPrimitive;
-import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.isDefinitelyAssignableFrom;
+import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.isPossiblyAssignableFrom;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.newLabel;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.unboxJavaPrimitive;
 
@@ -104,7 +104,8 @@ public final class ConstantsCompiler {
             constant.getNearestAncestor(SoyFileNode.class).getNamespace());
     TypeInfo javaClass = TypeInfo.createClass(javaClassName);
 
-    Type methodType = getConstantRuntimeType(constant.getVar().type()).runtimeType();
+    SoyRuntimeType constantType = getConstantRuntimeType(constant.getVar().type());
+    Type methodType = constantType.runtimeType();
 
     Label start = newLabel();
     Label end = newLabel();
@@ -122,15 +123,16 @@ public final class ConstantsCompiler {
                   /* isStatic= */ true),
               javaSourceFunctionCompiler,
               fileSetMetadata);
-      SoyExpression expression = constantCompiler.compile(constant.getExpr()).toMaybeConstant();
+      SoyExpression expression =
+          constantCompiler.compile(constant.getExpr()).coerceTo(constantType).toMaybeConstant();
       Expression value =
           expression.isConstant()
               ? expression
               : fields.addStaticField("const$" + constant.getVar().name(), expression).accessor();
 
       Preconditions.checkArgument(
-          isDefinitelyAssignableFrom(expression.soyRuntimeType().runtimeType(), methodType),
-          "expected %s to be assignabled to %s @%s",
+          isPossiblyAssignableFrom(methodType, expression.soyRuntimeType().runtimeType()),
+          "expected %s to be assignable from %s @%s",
           methodType,
           expression.soyRuntimeType().runtimeType(),
           constant.getSourceLocation());
@@ -170,12 +172,14 @@ public final class ConstantsCompiler {
               fileSetMetadata,
               ExpressionDetacher.NullDetatcher.INSTANCE);
 
-      SoyExpression buildConstValue = expressionCompiler.compile(constant.getExpr());
+      SoyExpression buildConstValue =
+          expressionCompiler.compile(constant.getExpr()).coerceTo(constantType);
       Preconditions.checkArgument(
-          isDefinitelyAssignableFrom(buildConstValue.soyRuntimeType().runtimeType(), methodType),
-          "Not assignable %s %s",
-          buildConstValue.soyRuntimeType(),
-          methodType);
+          isPossiblyAssignableFrom(methodType, buildConstValue.soyRuntimeType().runtimeType()),
+          "expected %s to be assignable from %s @%s",
+          methodType,
+          buildConstValue.soyRuntimeType().runtimeType(),
+          constant.getSourceLocation());
 
       String constKey = javaClassName + "#" + constant.getVar().name();
 

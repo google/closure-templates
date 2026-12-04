@@ -1053,7 +1053,7 @@ public final class SoyExpression extends Expression {
       Expression unboxed = unboxAsMessageOrJavaNull(soyRuntimeType.runtimeType());
       return (unboxed instanceof SoyExpression)
           ? (SoyExpression) unboxed
-          : SoyExpression.forProto(soyRuntimeType, unboxed);
+          : SoyExpression.forRuntimeType(soyRuntimeType, unboxed);
     }
     return coerceTo(soyRuntimeType.runtimeType());
   }
