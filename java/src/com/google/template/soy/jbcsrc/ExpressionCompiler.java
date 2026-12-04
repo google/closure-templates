@@ -1330,7 +1330,10 @@ final class ExpressionCompiler {
 
     @Override
     protected SoyExpression visitNullCoalescingOpNode(NullCoalescingOpNode node) {
-      SoyExpression left = visit(node.getLeftChild());
+      return compileNullCoalescing(node, visit(node.getLeftChild()));
+    }
+
+    private SoyExpression compileNullCoalescing(NullCoalescingOpNode node, SoyExpression left) {
       if (left.isNonSoyNullish()) {
         // This would be for when someone writes '1 ?? 2', we just compile that to '1'
         // This case is insane and should potentially be a compiler error, for now we just assume
@@ -1598,58 +1601,61 @@ final class ExpressionCompiler {
         case METHOD_CALL_NODE:
           SoyExpression baseExpr =
               visitDataAccessNodeRecurse(((DataAccessNode) node).getBaseExprChild());
-          // Mark non nullable.
-          // Dereferencing for access below may require unboxing and there is no point in adding
-          // null safety checks to the unboxing code.  So we just mark non nullable. In otherwords,
-          // if we are going to hit an NPE while dereferencing this expression, it makes no
-          // difference if it is due to the unboxing or the actual dereference.
-          if (!SoyTypes.isNullOrUndefined(baseExpr.soyType())) {
-            baseExpr = baseExpr.asNonJavaNullable().asNonSoyNullish();
-          } else {
-            // Unless, the type actually is 'null'.  In this case the code is bugged, but this
-            // can happen due to inlining+@state desugaring.  The code we generate will always
-            // fail, so performance isn't a concern.
-            // Consider:
-            // {@state foo: Bar|null = null}
-            // ...
-            // {$foo.field}
-            // State desugaring will rewrite this to
-            // {let $foo: null /}
-            // and the inliner will inline it to
-            // {null.field}
-            // This code will always fail with an NPE, so do that here.
-            return SoyExpression.forSoyValue(
-                node.getType(),
-                new Expression(
-                    SoyRuntimeType.getBoxedType(node.getType()).runtimeType(),
-                    Features.of(Feature.CHEAP)) {
-                  @Override
-                  protected void doGen(CodeBuilder cb) {
-                    String accessType;
-                    switch (node.getKind()) {
-                      case FIELD_ACCESS_NODE:
-                        accessType = "field " + ((FieldAccessNode) node).getFieldName();
-                        break;
-                      case ITEM_ACCESS_NODE:
-                        accessType = "element " + ((ItemAccessNode) node).getSourceStringSuffix();
-                        break;
-                      case METHOD_CALL_NODE:
-                        accessType =
-                            "method " + ((MethodCallNode) node).getMethodName().identifier();
-                        break;
-                      default:
-                        throw new AssertionError();
-                    }
-                    cb.throwException(
-                        NULL_POINTER_EXCEPTION_TYPE,
-                        String.format("Attempted to access %s of null", accessType));
-                  }
-                });
-          }
-          return visitDataAccess((DataAccessNode) node, baseExpr);
+          return visitDataAccessWithBase((DataAccessNode) node, baseExpr);
         default:
           return visit(node);
       }
+    }
+
+    private SoyExpression visitDataAccessWithBase(DataAccessNode node, SoyExpression baseExpr) {
+      // Mark non nullable.
+      // Dereferencing for access below may require unboxing and there is no point in adding
+      // null safety checks to the unboxing code.  So we just mark non nullable. In otherwords,
+      // if we are going to hit an NPE while dereferencing this expression, it makes no
+      // difference if it is due to the unboxing or the actual dereference.
+      // Guard strictly null/undefined: asNonSoyNullish() can't strip it, and visitDataAccess would
+      // crash on it.
+      if (!SoyTypes.isNullOrUndefined(baseExpr.soyType())) {
+        return visitDataAccess(node, baseExpr.asNonJavaNullable().asNonSoyNullish());
+      }
+      // Unless, the type actually is 'null'.  In this case the code is bugged, but this
+      // can happen due to inlining+@state desugaring (or `as` casts).  The code we generate will
+      // always fail, so performance isn't a concern.
+      // Consider:
+      // {@state foo: Bar|null = null}
+      // ...
+      // {$foo.field}
+      // State desugaring will rewrite this to
+      // {let $foo: null /}
+      // and the inliner will inline it to
+      // {null.field}
+      // This code will always fail with an NPE, so do that here.
+      return SoyExpression.forSoyValue(
+          node.getType(),
+          new Expression(SoyRuntimeType.getBoxedType(node.getType()).runtimeType()) {
+            @Override
+            protected void doGen(CodeBuilder cb) {
+              // Evaluate baseExpr so any temporary labels are visited.
+              baseExpr.toStatement().gen(cb);
+              String accessType;
+              switch (node.getKind()) {
+                case FIELD_ACCESS_NODE:
+                  accessType = "field " + ((FieldAccessNode) node).getFieldName();
+                  break;
+                case ITEM_ACCESS_NODE:
+                  accessType = "element " + ((ItemAccessNode) node).getSourceStringSuffix();
+                  break;
+                case METHOD_CALL_NODE:
+                  accessType = "method " + ((MethodCallNode) node).getMethodName().identifier();
+                  break;
+                default:
+                  throw new AssertionError();
+              }
+              cb.throwException(
+                  NULL_POINTER_EXCEPTION_TYPE,
+                  String.format("Attempted to access %s of null", accessType));
+            }
+          });
     }
 
     private SoyExpression visitDataAccess(DataAccessNode node, SoyExpression baseExpr) {
