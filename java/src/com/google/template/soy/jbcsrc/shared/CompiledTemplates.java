@@ -398,22 +398,20 @@ public class CompiledTemplates {
     // here are only weakly referenced by the callsites.  Thus they live or die with this object.
     // For that reason it is important to ensure that at most one of these is ever returned from
     // their accessor methods so that we maintain a hard reference to the values returned.
-    // If for some reason we have contention on these locks, we can switch to a double-checked
-    // locking protocol
+    // Uses volatile + double-checked locking to preserve this single-instance invariant without
+    // acquiring a monitor on warm lookups.
 
-    MethodHandle renderMethod;
+    private volatile MethodHandle renderMethod;
 
-    MethodHandle positionalRenderMethod;
+    private volatile MethodHandle positionalRenderMethod;
 
     final String soyTemplateName;
-    // lazily initialized since it is not always needed
-    // NOTE: we do not need to guard this with the lock.  Even if multiple threads racily initialize
-    // this value they will always calculate the same value because of how the method is
-    // implemented.
-    @LazyInit CompiledTemplate template;
 
     // lazily initialized since it is not always needed
-    TemplateValue templateValue;
+    private volatile CompiledTemplate template;
+
+    // lazily initialized since it is not always needed
+    private volatile TemplateValue templateValue;
 
     // many of these fields should probably be only lazily calculated
     final ContentKind kind;
@@ -524,7 +522,12 @@ public class CompiledTemplates {
       }
     }
 
-    synchronized MethodHandle renderMethod() {
+    MethodHandle renderMethod() {
+      MethodHandle local = this.renderMethod;
+      return local != null ? local : initRenderMethod();
+    }
+
+    private synchronized MethodHandle initRenderMethod() {
       var renderMethod = this.renderMethod;
       if (renderMethod == null) {
         String templateMethodName = Names.renderMethodNameFromSoyTemplateName(soyTemplateName);
@@ -551,7 +554,12 @@ public class CompiledTemplates {
       return renderMethod;
     }
 
-    synchronized MethodHandle positionalRenderMethod(int arity) {
+    MethodHandle positionalRenderMethod(int arity) {
+      MethodHandle local = this.positionalRenderMethod;
+      return local != null ? local : initPositionalRenderMethod(arity);
+    }
+
+    private synchronized MethodHandle initPositionalRenderMethod(int arity) {
       var positionalRenderMethod = this.positionalRenderMethod;
       if (positionalRenderMethod == null) {
         String templateMethodName = Names.renderMethodNameFromSoyTemplateName(soyTemplateName);
@@ -612,7 +620,12 @@ public class CompiledTemplates {
       }
     }
 
-    synchronized TemplateValue templateValue() {
+    TemplateValue templateValue() {
+      TemplateValue local = this.templateValue;
+      return local != null ? local : initTemplateValue();
+    }
+
+    private synchronized TemplateValue initTemplateValue() {
       TemplateValue local = templateValue;
       if (local == null) {
         this.templateValue = local = TemplateValue.create(this.soyTemplateName, template());
@@ -620,7 +633,12 @@ public class CompiledTemplates {
       return local;
     }
 
-    public synchronized CompiledTemplate template() {
+    public CompiledTemplate template() {
+      CompiledTemplate local = this.template;
+      return local != null ? local : initTemplate();
+    }
+
+    private synchronized CompiledTemplate initTemplate() {
       CompiledTemplate local = template;
       if (local == null) {
         try {
