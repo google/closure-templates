@@ -64,7 +64,6 @@ import com.google.template.soy.types.UndefinedType;
 import java.math.BigInteger;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Set;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.Type;
 
@@ -135,7 +134,7 @@ public final class SoyExpression extends Expression {
   }
 
   public static SoyExpression forSet(SetType setType, Expression delegate) {
-    return new SoyExpression(getUnboxedType(setType), delegate);
+    return new SoyExpression(SoyRuntimeType.getBoxedType(setType), delegate);
   }
 
   @DoNotCall
@@ -453,8 +452,6 @@ public final class SoyExpression extends Expression {
       MethodRefs.GBIGINT_DATA_FOR_VALUE.invokeUnchecked(adapter);
     } else if (type.isKnownListOrUnionOfLists()) {
       MethodRefs.LIST_IMPL_FOR_PROVIDER_LIST.invokeUnchecked(adapter);
-    } else if (type.isKnownSet()) {
-      MethodRefs.SET_IMPL_FOR_PROVIDER_SET.invokeUnchecked(adapter);
     } else if (type.isKnownLegacyObjectMapOrUnionOfMaps()) {
       FieldRef.enumReference(RuntimeMapTypeTracker.Type.LEGACY_OBJECT_MAP_OR_RECORD)
           .putUnchecked(adapter);
@@ -494,8 +491,6 @@ public final class SoyExpression extends Expression {
       return MethodRefs.GBIGINT_DATA_FOR_VALUE.invoke(delegate).toMaybeConstant();
     } else if (type.isKnownListOrUnionOfLists()) {
       return MethodRefs.LIST_IMPL_FOR_PROVIDER_LIST.invoke(delegate);
-    } else if (type.isKnownSet()) {
-      return MethodRefs.SET_IMPL_FOR_PROVIDER_SET.invoke(delegate);
     } else if (type.isKnownLegacyObjectMapOrUnionOfMaps()) {
       return MethodRefs.DICT_IMPL_FOR_PROVIDER_MAP.invoke(
           delegate,
@@ -869,7 +864,7 @@ public final class SoyExpression extends Expression {
         staticValue = alreadyUnboxed(List.class);
         break;
       case SET:
-        staticValue = alreadyUnboxed(Set.class);
+        staticValue = false;
         break;
       case GBIGINT:
         staticValue = alreadyUnboxed(BigInteger.class);

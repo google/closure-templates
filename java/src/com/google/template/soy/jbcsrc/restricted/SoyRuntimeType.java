@@ -92,9 +92,6 @@ public abstract class SoyRuntimeType {
       case LIST:
         // We have some minor support for unboxed lists
         return new PrimitiveSoyType(soyType, BytecodeUtils.LIST_TYPE);
-      case SET:
-        // We have some minor support for unboxed sets
-        return new PrimitiveSoyType(soyType, BytecodeUtils.SET_TYPE);
       case UNION:
         {
           // unions generally don't have a unique unboxed runtime type, except when all members have
@@ -135,6 +132,7 @@ public abstract class SoyRuntimeType {
       case JS:
       case TRUSTED_RESOURCE_URI:
       case ITERABLE:
+      case SET:
       case LEGACY_OBJECT_MAP:
       case MAP:
       case RECORD:

@@ -25,6 +25,7 @@ import static com.google.template.soy.jbcsrc.restricted.SoyExpression.forString;
 import static com.google.template.soy.jbcsrc.restricted.testing.ExpressionSubject.assertThatExpression;
 
 import com.google.template.soy.data.internal.ListImpl;
+import com.google.template.soy.data.internal.SetImpl;
 import com.google.template.soy.data.restricted.BooleanData;
 import com.google.template.soy.data.restricted.FloatData;
 import com.google.template.soy.data.restricted.IntegerData;
@@ -35,6 +36,7 @@ import com.google.template.soy.types.AnyType;
 import com.google.template.soy.types.FloatType;
 import com.google.template.soy.types.IntType;
 import com.google.template.soy.types.ListType;
+import com.google.template.soy.types.SetType;
 import com.google.template.soy.types.StringType;
 import com.google.template.soy.types.UnknownType;
 import org.junit.Test;
@@ -146,6 +148,27 @@ public class SoyExpressionTest {
     // SoyList uses Object identity for equality so we can't really assert on the value.
     assertThatExpression(forList(list, MethodRefs.IMMUTABLE_LIST_OF.get(0).invoke()).box())
         .evaluatesToInstanceOf(ListImpl.class);
+  }
+
+  @Test
+  public void testSetExpression() {
+    SetType setType = SetType.of(StringType.getInstance());
+    assertThat(SoyRuntimeType.getUnboxedType(setType)).isEmpty();
+    Expression setImpl =
+        MethodRefs.SET_IMPL.invoke(
+            MethodRefs.IMMUTABLE_LIST_OF
+                .get(1)
+                .invoke(forString(constant("a")).box())
+                .invoke(MethodRefs.GET_ITERATOR));
+    SoyExpression setExpr = SoyExpression.forSet(setType, setImpl);
+
+    assertThat(setExpr.isBoxed()).isTrue();
+    assertThat(setExpr.isNonJavaNullable()).isTrue();
+    assertThat(setExpr.isNonSoyNullish()).isTrue();
+    assertThatExpression(setExpr).evaluatesToInstanceOf(SetImpl.class);
+    assertThatExpression(setExpr.coerceTo(SoyRuntimeType.getBoxedType(setType)))
+        .evaluatesToInstanceOf(SetImpl.class);
+    assertThatExpression(forString(constant("a")).instanceOf(setType)).evaluatesTo(false);
   }
 
   // Tests for a bug where the generic boxing code would cause ASM to emit an invalid frame.

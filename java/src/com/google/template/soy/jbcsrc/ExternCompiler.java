@@ -25,7 +25,6 @@ import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.constant;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.isNumericPrimitive;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.newLabel;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.numericConversion;
-import static com.google.template.soy.jbcsrc.restricted.MethodRefs.IMMUTABLE_LIST_COPY_OF_ITERABLE;
 import static com.google.template.soy.jbcsrc.restricted.MethodRefs.JAVA_TO_SOY_NULL;
 import static java.util.Arrays.stream;
 
@@ -508,16 +507,19 @@ public final class ExternCompiler {
           }
         // fall through
         default:
-          Expression list =
+          // UNBOX_OBJECT (SoyValueUnconverter.unconvert) returns UndefinedData as-is, which would
+          // fail the List/Iterable cast below; convert Soy null/undefined to Java null first.
+          Expression unconverted =
               actualParam.isBoxed()
-                  ? JbcSrcExternRuntime.UNBOX_OBJECT.invoke(actualParam)
+                  ? JbcSrcExternRuntime.UNBOX_OBJECT.invoke(
+                      actualParam.boxWithSoyNullishAsJavaNull())
                   : JbcSrcExternRuntime.DEEP_UNBOX_LIST.invoke(actualParam);
-          if (javaType.equals(BytecodeUtils.IMMUTABLE_LIST_TYPE)) {
-            list = IMMUTABLE_LIST_COPY_OF_ITERABLE.invoke(list.checkedCast(ITERABLE_TYPE));
-          } else {
-            list = list.checkedCast(javaType);
-          }
-          return list;
+          // The unconverted list may hold null elements, so pass it through when the Java type
+          // accepts a plain List; ImmutableList and ImmutableCollection params get a copy.
+          return BytecodeUtils.isDefinitelyAssignableFrom(javaType, BytecodeUtils.LIST_TYPE)
+              ? unconverted.checkedCast(javaType)
+              : JbcSrcExternRuntime.COPY_OF_ITERABLE_OR_NULL.invoke(
+                  unconverted.checkedCast(ITERABLE_TYPE));
       }
     } else if (javaType.equals(BytecodeUtils.MAP_TYPE)
         || javaType.equals(BytecodeUtils.IMMUTABLE_MAP_TYPE)) {
@@ -578,7 +580,13 @@ public final class ExternCompiler {
       // SoyValue should never by Java null.
       raw = SoyExpression.forRuntimeType(raw.soyRuntimeType(), JAVA_TO_SOY_NULL.invoke(raw));
     }
-    return raw.coerceTo(type);
+    SoyExpression coerced = raw.coerceTo(type);
+    checkState(
+        BytecodeUtils.isPossiblyAssignableFrom(type.runtimeType(), coerced.resultType()),
+        "Expected %s to be assignable from %s",
+        type.runtimeType(),
+        coerced.resultType());
+    return coerced;
   }
 
   /**

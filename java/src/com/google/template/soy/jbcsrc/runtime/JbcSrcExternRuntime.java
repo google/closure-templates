@@ -19,6 +19,7 @@ package com.google.template.soy.jbcsrc.runtime;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.google.template.soy.data.SoyValueUnconverter.unconvert;
+import static java.util.stream.Collectors.toCollection;
 import static java.util.stream.Collectors.toList;
 import static java.util.stream.Collectors.toSet;
 
@@ -47,12 +48,15 @@ import com.google.template.soy.data.SoyValueConverter;
 import com.google.template.soy.data.SoyValueProvider;
 import com.google.template.soy.data.SoyValueUnconverter;
 import com.google.template.soy.data.internal.IterableImpl;
+import com.google.template.soy.data.internal.SetImpl;
 import com.google.template.soy.data.restricted.GbigintData;
+import com.google.template.soy.data.restricted.NullData;
 import com.google.template.soy.data.restricted.NumberData;
 import com.google.template.soy.jbcsrc.restricted.MethodRef;
 import com.google.template.soy.plugin.java.SharedExternRuntime;
 import java.lang.reflect.Method;
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -105,6 +109,14 @@ public final class JbcSrcExternRuntime {
 
   public static final MethodRef LIST_BOX_VALUES = create("listBoxValues", Iterable.class);
   public static final MethodRef SET_BOX_VALUES = create("setBoxValues", Iterable.class);
+  public static final MethodRef COPY_OF_ITERABLE_OR_NULL =
+      create("copyOfIterableOrNull", Iterable.class);
+
+  @Keep
+  @Nullable
+  public static <T> ImmutableList<T> copyOfIterableOrNull(@Nullable Iterable<T> iterable) {
+    return iterable == null ? null : ImmutableList.copyOf(iterable);
+  }
 
   public static final MethodRef CONVERT_SOY_VALUE_TO_BIG_INTEGER =
       MethodRef.createPure(
@@ -131,12 +143,13 @@ public final class JbcSrcExternRuntime {
   }
 
   @Keep
-  @Nullable
-  public static Set<SoyValueProvider> setBoxValues(Iterable<?> javaValues) {
+  @Nonnull
+  public static SoyValue setBoxValues(@Nullable Iterable<?> javaValues) {
     if (javaValues == null) {
-      return null;
+      return NullData.INSTANCE;
     }
-    return Streams.stream(javaValues).map(SoyValueConverter.INSTANCE::convert).collect(toSet());
+    return new SetImpl(
+        Streams.stream(javaValues).map(SoyValueConverter.INSTANCE::convert).iterator());
   }
 
   public static final MethodRef ITERABLE_BOX_VALUES = create("iterableBoxValues", Iterable.class);
@@ -373,26 +386,29 @@ public final class JbcSrcExternRuntime {
   public static final MethodRef RECORD_TO_IMMUTABLE_MAP =
       MethodRef.createPure(SharedExternRuntime.class, "recordToImmutableMap", SoyValue.class);
 
-  public static final MethodRef DEEP_UNBOX_LIST = create("unboxList", List.class);
+  // Non-pure: unboxList returns a new mutable list that is handed to user Java code, so the call
+  // must not be promoted to a shared constant when its argument is a constant list.
+  public static final MethodRef DEEP_UNBOX_LIST =
+      MethodRef.createNonPure(JbcSrcExternRuntime.class, "unboxList", List.class);
 
   @Keep
   @Nullable
-  public static ImmutableList<?> unboxList(List<?> value) {
+  public static List<?> unboxList(@Nullable List<?> value) {
     if (value == null) {
       return null;
     }
     return value.stream()
-        .map(
-            v -> {
-              if (v instanceof List) {
-                return unboxList((List<?>) v);
-              } else if (v instanceof SoyValueProvider) {
-                return unconvert((SoyValueProvider) v);
-              } else {
-                return v;
-              }
-            })
-        .collect(toImmutableList());
+        .map(v -> {
+          if (v instanceof List<?> list) {
+            return unboxList(list);
+          } else if (v instanceof SoyValueProvider provider) {
+            return unconvert(provider);
+          } else {
+            return v;
+          }
+        })
+        // Use ArrayList to allow null elements.
+        .collect(toCollection(ArrayList::new));
   }
 
   public static final MethodRef UNBOX_SAFE_HTML = create("unboxSafeHtml", SoyValue.class);

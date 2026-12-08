@@ -28,12 +28,14 @@ import com.google.template.soy.data.SoyValue;
 import com.google.template.soy.data.SoyValueConverter;
 import com.google.template.soy.data.SoyValueProvider;
 import com.google.template.soy.data.internal.ParamStore;
+import com.google.template.soy.data.internal.SetImpl;
 import com.google.template.soy.data.internal.SoyLegacyObjectMapImpl;
 import com.google.template.soy.data.internal.SoyMapImpl;
 import com.google.template.soy.data.internal.SoyRecordImpl;
 import com.google.template.soy.data.restricted.NullData;
 import com.google.template.soy.jbcsrc.restricted.MethodRef;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Future;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -78,6 +80,17 @@ public final class JbcSrcPluginRuntime {
   @Keep
   public static SoyValue javaNullToSoyNull(@Nullable SoyValue value) {
     return value == null ? NullData.INSTANCE : value;
+  }
+
+  public static final MethodRef BOX_JAVA_SET_AS_SOY_SET = create("boxJavaSetAsSoySet", Set.class);
+
+  @Keep
+  @Nonnull
+  public static SoyValue boxJavaSetAsSoySet(@Nullable Set<?> javaSet) {
+    if (javaSet == null) {
+      return NullData.INSTANCE;
+    }
+    return new SetImpl(javaSet.stream().map(SoyValueConverter.INSTANCE::convert).iterator());
   }
 
   public static final MethodRef BOX_JAVA_MAP_AS_SOY_MAP = create("boxJavaMapAsSoyMap", Map.class);

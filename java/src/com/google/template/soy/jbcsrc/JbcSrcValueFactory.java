@@ -22,6 +22,7 @@ import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.newLabel;
 import static com.google.template.soy.jbcsrc.runtime.JbcSrcPluginRuntime.BOX_JAVA_MAP_AS_SOY_LEGACY_OBJECT_MAP;
 import static com.google.template.soy.jbcsrc.runtime.JbcSrcPluginRuntime.BOX_JAVA_MAP_AS_SOY_MAP;
 import static com.google.template.soy.jbcsrc.runtime.JbcSrcPluginRuntime.BOX_JAVA_MAP_AS_SOY_RECORD;
+import static com.google.template.soy.jbcsrc.runtime.JbcSrcPluginRuntime.BOX_JAVA_SET_AS_SOY_SET;
 import static com.google.template.soy.jbcsrc.runtime.JbcSrcPluginRuntime.CONVERT_FUTURE_TO_SOY_VALUE_PROVIDER;
 import static com.google.template.soy.jbcsrc.runtime.JbcSrcPluginRuntime.JAVA_NULL_TO_SOY_NULL;
 import static com.google.template.soy.jbcsrc.runtime.JbcSrcPluginRuntime.NULLISH_TO_JAVA_NULL;
@@ -518,9 +519,12 @@ final class JbcSrcValueFactory extends JavaValueFactory {
         }
       } else if (Set.class.isAssignableFrom(type)) {
         if (expectedType instanceof SetType) {
-          soyExpr = SoyExpression.forSet((SetType) expectedType, expr);
+          soyExpr =
+              SoyExpression.forSet((SetType) expectedType, BOX_JAVA_SET_AS_SOY_SET.invoke(expr));
         } else if (isUnknownOrAny(expectedType)) {
-          soyExpr = SoyExpression.forSet(SetType.of(UnknownType.getInstance()), expr);
+          soyExpr =
+              SoyExpression.forSet(
+                  SetType.of(UnknownType.getInstance()), BOX_JAVA_SET_AS_SOY_SET.invoke(expr));
         } else {
           throw new IllegalStateException("Invalid type: " + expectedType);
         }

@@ -30,7 +30,6 @@ import com.google.template.soy.data.SoySet;
 import com.google.template.soy.data.SoyValue;
 import com.google.template.soy.data.SoyValueProvider;
 import com.google.template.soy.data.internal.ListImpl;
-import com.google.template.soy.data.internal.SetImpl;
 import com.google.template.soy.data.restricted.BooleanData;
 import com.google.template.soy.data.restricted.FloatData;
 import com.google.template.soy.data.restricted.IntegerData;
@@ -41,7 +40,6 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.List;
-import java.util.Set;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -136,10 +134,6 @@ public final class JbcSrcFunctionValueTest {
     SoyList soyList = ListImpl.forProviderList(ImmutableList.of(StringData.forValue("a")));
     assertThat(JbcSrcFunctionValue.adaptExternValue(soyList, List.class))
         .isEqualTo(ImmutableList.of(StringData.forValue("a")));
-
-    SoySet soySet = SetImpl.forProviderSet(ImmutableSet.of(StringData.forValue("b")));
-    assertThat(JbcSrcFunctionValue.adaptExternValue(soySet, Set.class))
-        .isEqualTo(ImmutableSet.of(StringData.forValue("b")));
   }
 
   @Test
@@ -148,7 +142,6 @@ public final class JbcSrcFunctionValueTest {
     assertThat(JbcSrcFunctionValue.adaptExternValue(UndefinedData.INSTANCE, String.class)).isNull();
     assertThat(JbcSrcFunctionValue.adaptExternValue(NullData.INSTANCE, Message.class)).isNull();
     assertThat(JbcSrcFunctionValue.adaptExternValue(NullData.INSTANCE, List.class)).isNull();
-    assertThat(JbcSrcFunctionValue.adaptExternValue(NullData.INSTANCE, Set.class)).isNull();
 
     assertThrows(
         SoyDataException.class,

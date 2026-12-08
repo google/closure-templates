@@ -147,7 +147,6 @@ import com.google.template.soy.soytree.defn.TemplateParam;
 import com.google.template.soy.types.BoolType;
 import com.google.template.soy.types.FloatType;
 import com.google.template.soy.types.FunctionType;
-import com.google.template.soy.types.IterableType;
 import com.google.template.soy.types.ListType;
 import com.google.template.soy.types.MessageType;
 import com.google.template.soy.types.MutableListType;
@@ -2080,9 +2079,7 @@ final class ExpressionCompiler {
     SoyExpression visitNewSetFunction(FunctionNode node) {
       Expression iterator = visit(node.getParam(0)).unboxAsIteratorUnchecked();
       return SoyExpression.forSet(
-              node.getType().asType(SetType.class),
-              MethodRefs.IMMUTABLE_SET_COPY_OF.invoke(iterator))
-          .asNonJavaNullable();
+          node.getType().asType(SetType.class), MethodRefs.SET_IMPL.invoke(iterator));
     }
 
     @Override
@@ -2338,8 +2335,6 @@ final class ExpressionCompiler {
           return soyExpression.unboxAsLong();
         } else if (ListType.ANY_LIST.isAssignableFromStrict(nonNullableType)) {
           return soyExpression.unboxAsListOrJavaNull();
-        } else if (IterableType.ANY_ITERABLE.isAssignableFromStrict(nonNullableType)) {
-          return soyExpression.box().checkedCast(BytecodeUtils.SOY_ITERABLE_TYPE);
         } else if (javaType.equals(BytecodeUtils.SOY_VALUE_TYPE)) {
           return soyExpression.box().checkedCast(javaType);
         } else {

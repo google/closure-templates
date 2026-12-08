@@ -23,7 +23,6 @@ import static com.google.template.soy.jbcsrc.restricted.MethodRef.createPureCons
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.primitives.Ints;
 import com.google.common.primitives.UnsignedInts;
@@ -85,7 +84,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.ToIntFunction;
 
@@ -145,15 +143,10 @@ public final class MethodRefs {
   public static final MethodRef IMMUTABLE_LIST_BUILDER_BUILD =
       createNonPure(ImmutableList.Builder.class, "build").asNonJavaNullable();
 
-  public static final MethodRef IMMUTABLE_SET_COPY_OF =
-      createNonPure(ImmutableSet.class, "copyOf", Iterator.class).asNonJavaNullable();
-
   /** a list of all the ImmutableList.of overloads, indexed by arity. */
   public static final ImmutableList<MethodRef> IMMUTABLE_LIST_OF;
 
   public static final MethodRef IMMUTABLE_LIST_OF_ARRAY;
-  public static final MethodRef IMMUTABLE_LIST_COPY_OF_ITERABLE =
-      createNonPure(ImmutableList.class, "copyOf", Iterable.class).asNonJavaNullable();
 
   public static final MethodRef IMMUTABLE_MAP_EMPTY =
       createPure(ImmutableMap.class, "of").asCheap();
@@ -222,8 +215,6 @@ public final class MethodRefs {
 
   public static final MethodRef LIST_IMPL_FOR_PROVIDER_LIST =
       createPure(ListImpl.class, "forProviderList", List.class);
-  public static final MethodRef SET_IMPL_FOR_PROVIDER_SET =
-      createPure(SetImpl.class, "forProviderSet", Set.class);
 
   public static final MethodRef LONG_PARSE_LONG =
       createPure(Long.class, "parseLong", String.class).asCheap().asNonJavaNullable();
@@ -714,6 +705,7 @@ public final class MethodRefs {
       createPureConstructor(ParamStore.class, int.class);
   public static final MethodRef SOY_RECORD_IMPL =
       createPureConstructor(SoyRecordImpl.class, ParamStore.class);
+  public static final MethodRef SET_IMPL = createNonPureConstructor(SetImpl.class, Iterator.class);
   public static final MethodRef MSG_RENDERER =
       createPureConstructor(
           JbcSrcRuntime.MsgRenderer.class,

@@ -20,7 +20,6 @@ import com.google.auto.value.AutoValue;
 import com.google.common.base.Preconditions;
 import com.google.common.base.VerifyException;
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableSet;
 import com.google.protobuf.Message;
 import com.google.template.soy.base.internal.FunctionalInterfaceUtil;
 import com.google.template.soy.base.internal.NumericCoercions;
@@ -36,7 +35,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Set;
 import javax.annotation.Nullable;
 
 /** Runtime type for function pointers. */
@@ -252,8 +250,6 @@ public abstract class JbcSrcFunctionValue extends SoyValue {
         return sv.getProto();
       } else if (expected == List.class) {
         return sv.asJavaList();
-      } else if (expected == Set.class) {
-        return ImmutableSet.copyOf(sv.javaIterator());
       }
     }
     if (expected == double.class && val instanceof Long l) {

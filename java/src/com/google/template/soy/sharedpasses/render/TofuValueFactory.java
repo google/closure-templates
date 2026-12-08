@@ -20,6 +20,7 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.google.template.soy.types.SoyTypes.getMapKeysType;
 import static com.google.template.soy.types.SoyTypes.getMapValuesType;
+import static java.util.stream.Collectors.toCollection;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -61,18 +62,21 @@ import com.google.template.soy.plugin.java.restricted.JavaValue;
 import com.google.template.soy.plugin.java.restricted.JavaValueFactory;
 import com.google.template.soy.plugin.java.restricted.MethodSignature;
 import com.google.template.soy.plugin.java.restricted.SoyJavaSourceFunction;
-import com.google.template.soy.types.AbstractIterableType;
 import com.google.template.soy.types.FunctionType;
 import com.google.template.soy.types.SoyProtoEnumType;
 import com.google.template.soy.types.SoyType;
 import com.google.template.soy.types.SoyType.Kind;
+import com.google.template.soy.types.SoyTypes;
+import com.google.template.soy.types.UnknownType;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 
 /** Adapts JavaValueFactory to work with Tofu, wrapping the JavaValues in TofuJavaValues. */
@@ -376,12 +380,18 @@ class TofuValueFactory extends JavaValueFactory {
         return ((GbigintData) value).getValue();
       } else if (Iterable.class.isAssignableFrom(type)) {
         if (isExternApi) {
-          return value.asJavaList().stream()
-              .map(
-                  item ->
-                      adaptCollectionValueToJava(
-                          item, ((AbstractIterableType) soyType).getElementType()))
-              .collect(toImmutableList());
+          SoyType elmType =
+              soyType != null
+                  ? SoyTypes.getIterableElementType(
+                      null, SoyTypes.tryExcludeNullish(soyType.getEffectiveType()))
+                  : UnknownType.getInstance();
+          Stream<Object> elements =
+              value.asJavaList().stream().map(item -> adaptCollectionValueToJava(item, elmType));
+          // Use ArrayList (allowing null elements) when the parameter accepts List; otherwise
+          // ImmutableList.
+          return type.isAssignableFrom(List.class)
+              ? elements.collect(toCollection(ArrayList::new))
+              : elements.collect(toImmutableList());
         } else {
           return value.asJavaList();
         }

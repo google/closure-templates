@@ -34,6 +34,7 @@ import com.google.template.soy.types.IntType;
 import com.google.template.soy.types.ListType;
 import com.google.template.soy.types.NullType;
 import com.google.template.soy.types.SanitizedType;
+import com.google.template.soy.types.SetType;
 import com.google.template.soy.types.SoyProtoEnumType;
 import com.google.template.soy.types.SoyProtoType;
 import com.google.template.soy.types.SoyType;
@@ -98,6 +99,7 @@ public class SoyRuntimeTypeTest {
     assertThat(ListType.of(IntType.getInstance()))
         .isBoxedAs(SoyValue.class)
         .isUnboxedAs(List.class);
+    assertThat(SetType.of(IntType.getInstance())).isBoxedAs(SoyValue.class).isNotUnboxable();
 
     assertThat(UnknownType.getInstance()).isBoxedAs(SoyValue.class).isNotUnboxable();
     assertThat(AnyType.getInstance()).isBoxedAs(SoyValue.class).isNotUnboxable();
@@ -115,6 +117,11 @@ public class SoyRuntimeTypeTest {
             UnionType.of(ListType.of(IntType.getInstance()), ListType.of(StringType.getInstance())))
         .isBoxedAs(SoyValue.class)
         .isUnboxedAs(List.class);
+    // Unions of sets stay boxed
+    assertThat(
+            UnionType.of(SetType.of(IntType.getInstance()), SetType.of(StringType.getInstance())))
+        .isBoxedAs(SoyValue.class)
+        .isNotUnboxable();
     // as do union of sanitized
     assertThat(
             UnionType.of(SanitizedType.HtmlType.getInstance(), SanitizedType.JsType.getInstance()))
