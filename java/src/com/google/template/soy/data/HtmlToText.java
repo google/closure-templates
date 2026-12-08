@@ -18,7 +18,6 @@ package com.google.template.soy.data;
 
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import static com.google.template.soy.shared.internal.Sanitizers.HTML5_VOID_ELEMENTS;
-import static com.google.template.soy.shared.internal.Sanitizers.HTML_ATTRIBUTE_PATTERN;
 import static java.util.Arrays.stream;
 
 import com.google.auto.value.AutoValue;
@@ -36,28 +35,19 @@ import java.util.stream.Stream;
 /** Converts HTML to plain text by removing tags, normalizing spaces and converting entities. */
 public final class HtmlToText {
   // LINT.IfChange
-  private static final Pattern TAG =
+  /** Pattern for matching `white-space` CSS declarations without backtracking. */
+  private static final Pattern WHITE_SPACE_STYLE_PATTERN =
       Pattern.compile(
-          "<(?:!--.*?--|(?:!|(/?[a-zA-Z][\\w:-]*))((?:[^>'\"]*|\"[^\"]*\"|'[^']*')*))>|\\z");
+          "[\t\n\r ]*+white-space[\t\n\r ]*+:[\t\n\r ]*+"
+              + "(?:(pre-wrap|pre|break-spaces)|(normal|nowrap))[\t\n\r ]*+",
+          Pattern.CASE_INSENSITIVE);
 
-  /** Pattern for matching style attribute names and values */
-  private static final Pattern STYLE_ATTRIBUTE;
+  private static final Pattern TAG_HEAD_PATTERN =
+      Pattern.compile("<(?:!|(/?[a-zA-Z][a-zA-Z0-9:_-]*))");
 
-  static {
-    String styleString = "[^:;\t\n\r ]*";
-    String whitespace = "[\t\n\r ]";
-
-    STYLE_ATTRIBUTE =
-        Pattern.compile(
-            String.format(
-                "%s*(%s)%s*:%s*(%s)%s*(?:;|$)",
-                whitespace,
-                styleString, // Group 1: Style attribute name.
-                whitespace,
-                whitespace,
-                styleString, // Group 2: Style attribute value.
-                whitespace));
-  }
+  private static final Pattern ATTR_PATTERN =
+      Pattern.compile(
+          "([a-zA-Z][a-zA-Z0-9:-]*)[\t\n\r ]*(?:=[\t\n\r ]*(?:\"([^\"]*)\"|'([^']*)'))?");
 
   private static ImmutableSet<String> createOpenTagSet(String... tags) {
     return ImmutableSet.copyOf(tags);
@@ -94,10 +84,6 @@ public final class HtmlToText {
           "tr",
           "ul");
   private static final ImmutableSet<String> TAB_TAGS = createOpenTagSet("td", "th");
-  private static final ImmutableSet<String> PRESERVE_WHITESPACE_STYLES =
-      ImmutableSet.of("pre", "pre-wrap", "break-spaces");
-  private static final ImmutableSet<String> COLLAPSE_WHITESPACE_STYLES =
-      ImmutableSet.of("normal", "nowrap");
   private static final Pattern HTML_WHITESPACE = Pattern.compile("[ \t\r\n]+");
 
   private static boolean endsWithNewline(StringBuffer builder) {
@@ -143,8 +129,8 @@ public final class HtmlToText {
   private static class HtmlToTextConverter {
 
     Matcher whitespaceMatcher = null;
-    Matcher attributeMatcher = null;
     Matcher styleMatcher = null;
+    Matcher attrMatcher = null;
     ArrayDeque<TagAndWs> preserveWhitespaceStack = new ArrayDeque<>();
 
     // Reuse matchers, this saves a lot of allocations.
@@ -156,32 +142,93 @@ public final class HtmlToText {
       }
     }
 
-    private void resetAttributeMatcher(String html) {
-      if (attributeMatcher == null) {
-        attributeMatcher = HTML_ATTRIBUTE_PATTERN.matcher(html);
+    private void resetStyleMatcher(String styleDecl) {
+      if (styleMatcher == null) {
+        styleMatcher = WHITE_SPACE_STYLE_PATTERN.matcher(styleDecl);
       } else {
-        attributeMatcher.reset(html);
+        styleMatcher.reset(styleDecl);
       }
     }
 
-    private void resetStyleMatcher(String html) {
-      if (styleMatcher == null) {
-        styleMatcher = STYLE_ATTRIBUTE.matcher(html);
+    private void resetAttrMatcher(String attrs) {
+      if (attrMatcher == null) {
+        attrMatcher = ATTR_PATTERN.matcher(attrs);
       } else {
-        styleMatcher.reset(html);
+        attrMatcher.reset(attrs);
       }
     }
 
     String convert(String html) {
       StringBuffer text = new StringBuffer(html.length()); // guaranteed to be no bigger than this
+      int len = html.length();
       int start = 0;
       String removingUntil = "";
+      Matcher tagHeadMatcher = TAG_HEAD_PATTERN.matcher(html);
 
-      Matcher matcher = TAG.matcher(html);
-      while (matcher.find()) {
-        int offset = matcher.start();
-        String tag = matcher.group(1);
-        String attrs = matcher.group(2);
+      int nextCommentEnd = -2;
+      int nextLineBreak = -2;
+      int nextGt = -2;
+      byte[] failedTagStates = null;
+
+      int pos = 0;
+      while (true) {
+        int offset = len;
+        int matchEnd = len;
+        String tag = null;
+        String attrs = "";
+        boolean matched = false;
+
+        while (nextGt != -1 && pos < len) {
+          if (!tagHeadMatcher.find(pos)) {
+            break;
+          }
+          int lt = tagHeadMatcher.start();
+          if (nextGt <= lt) {
+            nextGt = html.indexOf('>', lt + 1);
+          }
+          if (nextGt == -1) {
+            break;
+          }
+
+          String matchedTag = tagHeadMatcher.group(1);
+          if (matchedTag == null && html.startsWith("!--", lt + 1)) {
+            if (nextCommentEnd != -1 && nextCommentEnd < lt + 4) {
+              nextCommentEnd = html.indexOf("-->", lt + 4);
+            }
+            if (nextCommentEnd != -1) {
+              if (nextLineBreak != -1 && nextLineBreak < lt + 4) {
+                nextLineBreak = findNextCommentLineBreak(html, lt + 4);
+              }
+              if (nextLineBreak == -1 || nextLineBreak >= nextCommentEnd) {
+                offset = lt;
+                matchEnd = nextCommentEnd + 3;
+                matched = true;
+                break;
+              }
+            }
+          }
+
+          int attrStart = tagHeadMatcher.end();
+          int gtIndex = scanTagEnd(html, attrStart, failedTagStates);
+          if (gtIndex != -1) {
+            offset = lt;
+            matchEnd = gtIndex + 1;
+            tag = matchedTag;
+            attrs = html.substring(attrStart, gtIndex);
+            matched = true;
+            break;
+          }
+
+          if (failedTagStates == null) {
+            if (html.indexOf('<', lt + 1) == -1) {
+              break;
+            }
+            failedTagStates = new byte[len];
+            Preconditions.checkState(scanTagEnd(html, attrStart, failedTagStates) == -1);
+          }
+          pos = lt + 1;
+        }
+
         String lowerCaseTag = tag != null ? Ascii.toLowerCase(tag) : null;
         if (removingUntil.isEmpty()) {
           String chunk = html.substring(start, offset);
@@ -225,7 +272,11 @@ public final class HtmlToText {
         } else if (removingUntil.equals(lowerCaseTag)) {
           removingUntil = "";
         }
-        start = matcher.end();
+        if (!matched) {
+          break;
+        }
+        start = matchEnd;
+        pos = matchEnd;
       }
       // replace non-breaking spaces with spaces, then return the text;
       replaceChar(text, '\u00A0', ' ');
@@ -238,24 +289,19 @@ public final class HtmlToText {
     }
 
     private Optional<Boolean> getStylePreservesWhitespace(String style) {
-      resetStyleMatcher(style);
-      while (styleMatcher.find()) {
-        String styleAttribute = styleMatcher.group(1);
-        String styleAttributeValue = styleMatcher.group(2);
-        if (!Strings.isNullOrEmpty(styleAttribute)
-            && Ascii.equalsIgnoreCase(styleAttribute, "white-space")) {
-          String whitespaceStyle =
-              Strings.isNullOrEmpty(styleAttributeValue)
-                  ? ""
-                  : Ascii.toLowerCase(styleAttributeValue);
-          if (PRESERVE_WHITESPACE_STYLES.contains(whitespaceStyle)) {
-            return Optional.of(true);
-          } else if (COLLAPSE_WHITESPACE_STYLES.contains(whitespaceStyle)) {
-            return Optional.of(false);
-          }
+      int pos = 0;
+      while (pos <= style.length()) {
+        int semi = style.indexOf(';', pos);
+        int end = semi == -1 ? style.length() : semi;
+        resetStyleMatcher(style.substring(pos, end));
+        if (styleMatcher.matches()) {
+          return Optional.of(styleMatcher.group(1) != null);
         }
+        if (semi == -1) {
+          break;
+        }
+        pos = semi + 1;
       }
-
       return Optional.empty();
     }
 
@@ -264,20 +310,11 @@ public final class HtmlToText {
         return Optional.empty();
       }
 
-      resetAttributeMatcher(attrs);
-      while (attributeMatcher.find()) {
-        String attributeName = attributeMatcher.group(1);
-        if (!Strings.isNullOrEmpty(attributeName)
-            && Ascii.equalsIgnoreCase(attributeName, "style")) {
-          String style = attributeMatcher.group(2);
-          if (!Strings.isNullOrEmpty(style)) {
-            // Strip quotes if the attribute value was quoted.
-            if (style.charAt(0) == '\'' || style.charAt(0) == '"') {
-              style = style.substring(1, style.length() - 1);
-            }
-            return getStylePreservesWhitespace(style);
-          }
-          return Optional.empty();
+      resetAttrMatcher(attrs);
+      while (attrMatcher.find()) {
+        String style = attrMatcher.group(2) != null ? attrMatcher.group(2) : attrMatcher.group(3);
+        if (style != null && Ascii.equalsIgnoreCase(attrMatcher.group(1), "style")) {
+          return style.isEmpty() ? Optional.empty() : getStylePreservesWhitespace(style);
         }
       }
       return Optional.empty();
@@ -301,6 +338,57 @@ public final class HtmlToText {
       }
     }
   }
+
+  private static boolean isCommentLineBreak(char ch) {
+    return ch == '\n' || ch == '\r' || ch == '\u0085' || ch == '\u2028' || ch == '\u2029';
+  }
+
+  private static int findNextCommentLineBreak(String html, int fromIndex) {
+    for (int i = fromIndex; i < html.length(); i++) {
+      if (isCommentLineBreak(html.charAt(i))) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  private static int scanTagEnd(String html, int start, byte[] failedStates) {
+    int len = html.length();
+    int i = start;
+    // 0 = outside quotes, 1 = inside double quotes, 2 = inside single quotes.
+    int state = 0;
+    while (i < len) {
+      if (failedStates != null) {
+        int bit = 1 << state;
+        if ((failedStates[i] & bit) != 0) {
+          return -1;
+        }
+        failedStates[i] |= (byte) bit;
+      }
+      char ch = html.charAt(i);
+      if (state == 0) {
+        if (ch == '>') {
+          return i;
+        }
+        if (ch == '"') {
+          state = 1;
+        } else if (ch == '\'') {
+          state = 2;
+        }
+      } else if (state == 1) {
+        if (ch == '"') {
+          state = 0;
+        }
+      } else {
+        if (ch == '\'') {
+          state = 0;
+        }
+      }
+      i++;
+    }
+    return -1;
+  }
+
   // LINT.ThenChange(
   //     ../../../../../../../../../javascript/template/soy/soyutils_usegoog.js:htmlToText,
   //     ../../../../../../python/runtime/sanitize.py:htmlToText)

@@ -792,6 +792,56 @@ const $$cleanHtml = function(value, safeTags) {
 
 
 // LINT.IfChange(htmlToText)
+/** @const {!RegExp} */
+const COMMENT_LINE_BREAK_RE_ = /[\n\r\u2028\u2029]/g;
+
+/** @const {!RegExp} */
+const WHITE_SPACE_STYLE_RE_ =
+    /^[\t\n\r ]*white-space[\t\n\r ]*:[\t\n\r ]*(?:(pre(?:-wrap)?|break-spaces)|normal|nowrap)[\t\n\r ]*$/i;
+
+/** @const {!RegExp} */
+const TAG_HEAD_RE_ = /<(?:!|(\/?[a-zA-Z][a-zA-Z0-9:_-]*))/g;
+
+/** @const {!RegExp} */
+const ATTR_RE_ =
+    /([a-zA-Z][a-zA-Z0-9:-]*)[\t\n\r ]*(?:=[\t\n\r ]*(?:"([^"]*)"|'([^']*)'))?/g;
+
+/**
+ * Scans from `start` for the closing `>` of an HTML tag outside single- and
+ * double-quoted attribute values. When `failedStates` is provided, checks and
+ * marks visited `(index, state)` pairs so repeated unclosed tags run in linear
+ * total time.
+ *
+ * @param {string} html
+ * @param {number} start
+ * @param {?Array<number>} failedStates
+ * @return {number} Index of closing `>`, or -1 if unclosed.
+ */
+const $$scanTagEnd_ = function(html, start, failedStates) {
+  let state = 0;
+  for (let i = start; i < html.length; i++) {
+    if (failedStates) {
+      const bit = 1 << (state & 3);
+      if (failedStates[i] & bit) {
+        return -1;
+      }
+      failedStates[i] |= bit;
+    }
+    const code = html.charCodeAt(i);
+    if (!state) {
+      if (code === 62 /* '>' */) {
+        return i;
+      }
+      if (code === 34 /* '"' */ || code === 39 /* '\'' */) {
+        state = code;
+      }
+    } else if (code === state) {
+      state = 0;
+    }
+  }
+  return -1;
+};
+
 /**
  * Converts HTML to plain text by removing tags, normalizing spaces and
  * converting entities.
@@ -813,17 +863,61 @@ const $$htmlToText = function(value) {
   } else {
     return asserts.assertString(value);
   }
+  const len = html.length;
   let text = '';
   let start = 0;
   // Tag name to stop removing contents, e.g. '/script'.
   let removingUntil = '';
+  /** @type {!Array<!TagPreservesWhitespace>} */
   const preserveWhitespaceStack = [];
-  const tagRe =
-      /<(?:!--.*?--|(?:!|(\/?[a-z][\w:-]*))((?:[^>'"]|"[^"]*"|'[^']*')*))>|$/gi;
-  for (let match; match = tagRe.exec(html);) {
-    const tag = match[1];
-    const attrs = match[2];
-    const offset = match.index;
+
+  let nextCommentEnd = -2;
+  let nextLineBreak = -2;
+  /** @type {?Array<number>} */
+  let failedTagStates = null;
+
+  while (true) {
+    let offset = len;
+    let nextStart = len;
+    /** @type {?string} */
+    let tag = null;
+    let attrs = '';
+
+    TAG_HEAD_RE_.lastIndex = start;
+    for (let headMatch; (headMatch = TAG_HEAD_RE_.exec(html)) !== null;) {
+      const lt = headMatch.index;
+      if (!headMatch[1] && html.slice(lt + 1, lt + 4) === '!--') {
+        if (nextCommentEnd !== -1 && nextCommentEnd < lt + 4) {
+          nextCommentEnd = html.indexOf('-->', lt + 4);
+        }
+        if (nextCommentEnd !== -1) {
+          if (nextLineBreak !== -1 && nextLineBreak < lt + 4) {
+            COMMENT_LINE_BREAK_RE_.lastIndex = lt + 4;
+            const nlMatch = COMMENT_LINE_BREAK_RE_.exec(html);
+            nextLineBreak = nlMatch ? nlMatch.index : -1;
+          }
+          if (nextLineBreak === -1 || nextLineBreak >= nextCommentEnd) {
+            offset = lt;
+            nextStart = nextCommentEnd + 3;
+            break;
+          }
+        }
+      }
+
+      const attrStart = lt + headMatch[0].length;
+      const gtIndex = $$scanTagEnd_(html, attrStart, failedTagStates);
+      if (gtIndex !== -1) {
+        offset = lt;
+        nextStart = gtIndex + 1;
+        tag = headMatch[1] || null;
+        attrs = html.slice(attrStart, gtIndex);
+        break;
+      }
+
+      failedTagStates = failedTagStates || [];
+      TAG_HEAD_RE_.lastIndex = lt + 1;
+    }
+
     const lowerCaseTag = tag ? tag.toLowerCase() : null;
     if (!removingUntil) {
       let chunk = html.substring(start, offset);
@@ -844,7 +938,7 @@ const $$htmlToText = function(value) {
       if (lowerCaseTag) {
         if (/^(script|style|textarea|title)$/.test(lowerCaseTag)) {
           removingUntil = '/' + lowerCaseTag;
-        } else if (/^br$/.test(lowerCaseTag)) {
+        } else if (lowerCaseTag === 'br') {
           // <br> adds newline even after newline.
           text += '\n';
         } else if (BLOCK_TAGS_RE_.test(lowerCaseTag)) {
@@ -865,29 +959,17 @@ const $$htmlToText = function(value) {
     } else if (removingUntil === lowerCaseTag) {
       removingUntil = '';
     }
-    if (!match[0]) {
+    if (offset === len) {
       break;
     }
-    start = offset + match[0].length;
+    start = nextStart;
   }
   // replace non-breaking spaces with spaces, then return text;
   return text.replace(/\u00A0/g, ' ');
 };
 
-/**
- * A struct that holds two fields: an HTML tag, and whether that tag should
- * preserve whitespace within it.
- * @struct
- */
-class TagPreservesWhitespace {
-  constructor(tag, preserveWhitespace) {
-    /** @const {string} */
-    this.tag = tag;
-
-    /** @const {boolean} */
-    this.preserveWhitespace = preserveWhitespace;
-  }
-}
+/** @typedef {{tag: string, preserveWhitespace: boolean}} */
+let TagPreservesWhitespace;
 
 /**
  * Determines if whitespace should currently be preserved by inspecting the top
@@ -900,10 +982,9 @@ class TagPreservesWhitespace {
  */
 const $$shouldPreserveWhitespace_ = function(preserveWhitespaceStack) {
   const stackSize = preserveWhitespaceStack.length;
-  if (stackSize > 0) {
-    return preserveWhitespaceStack[stackSize - 1].preserveWhitespace;
-  }
-  return false;
+  return stackSize > 0 ?
+      preserveWhitespaceStack[stackSize - 1].preserveWhitespace :
+      false;
 };
 
 /**
@@ -915,17 +996,11 @@ const $$shouldPreserveWhitespace_ = function(preserveWhitespaceStack) {
  * says not to preserve whitespace, and null if it doesn't say either.
  */
 const $$getStylePreservesWhitespace_ = function(style) {
-  const styleRe =
-      /[\t\n\r ]*([^:;\t\n\r ]*)[\t\n\r ]*:[\t\n\r ]*([^:;\t\n\r ]*)[\t\n\r ]*(?:;|$)/g;
-  for (let styleMatch; styleMatch = styleRe.exec(style);) {
-    const styleAttribute = styleMatch[1];
-    if (/^white-space$/i.test(styleAttribute)) {
-      const whitespaceStyle = styleMatch[2];
-      if (/^(pre|pre-wrap|break-spaces)$/i.test(whitespaceStyle)) {
-        return true;
-      } else if (/^(normal|nowrap)$/i.test(whitespaceStyle)) {
-        return false;
-      }
+  const decls = style.split(';');
+  for (let i = 0; i < decls.length; i++) {
+    const match = WHITE_SPACE_STYLE_RE_.exec(decls[i]);
+    if (match) {
+      return Boolean(match[1]);
     }
   }
   return null;
@@ -941,24 +1016,12 @@ const $$getStylePreservesWhitespace_ = function(style) {
  * they say not to preserve whitespace, and null if they don't say either.
  */
 const $$getAttributesPreserveWhitespace_ = function(attrs) {
-  if (attrs !== '') {
-    for (let attrMatch; attrMatch = $$HTML_ATTRIBUTE_REGEX_.exec(attrs);) {
-      const attributeName = attrMatch[1];
-      if (/^style$/i.test(attributeName)) {
-        let style = attrMatch[2];
-        // We've matched style and won't finish iterating through the attr
-        // regex. Reset the regex matcher.
-        $$HTML_ATTRIBUTE_REGEX_.lastIndex = 0;
-
-        if (style !== '') {
-          // Strip quotes if the attribute value was quoted.
-          if (style.charAt(0) === '\'' || style.charAt(0) === '"') {
-            style = style.substr(1, style.length - 2);
-          }
-          return $$getStylePreservesWhitespace_(style);
-        }
-        return null;
-      }
+  ATTR_RE_.lastIndex = 0;
+  let match;
+  while ((match = ATTR_RE_.exec(attrs)) !== null) {
+    const style = match[2] != null ? match[2] : match[3];
+    if (style != null && /^style$/i.test(match[1])) {
+      return style ? $$getStylePreservesWhitespace_(style) : null;
     }
   }
   return null;
@@ -985,16 +1048,14 @@ const $$updatePreserveWhitespaceStack = function(
     while (preserveWhitespaceStack.length > 0 &&
            preserveWhitespaceStack.pop().tag !== closedTag) {
     }
-  } else if (/^pre$/.test(lowerCaseTag)) {
-    preserveWhitespaceStack.push(
-        new TagPreservesWhitespace(lowerCaseTag, true));
+  } else if (lowerCaseTag === 'pre') {
+    preserveWhitespaceStack.push({tag: lowerCaseTag, preserveWhitespace: true});
   } else {
     let preserveWhitespace = $$getAttributesPreserveWhitespace_(attrs);
     if (preserveWhitespace == null) {
       preserveWhitespace = $$shouldPreserveWhitespace_(preserveWhitespaceStack);
     }
-    preserveWhitespaceStack.push(
-        new TagPreservesWhitespace(lowerCaseTag, preserveWhitespace));
+    preserveWhitespaceStack.push({tag: lowerCaseTag, preserveWhitespace});
   }
 };
 

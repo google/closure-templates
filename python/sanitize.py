@@ -137,13 +137,10 @@ def clean_html(value, safe_tags=None):
                        get_content_dir(value), approval=approval)
 
 # LINT.IfChange(htmlToText)
-_TAG_RE = re.compile(
-    r'<(?:!--.*?--|(?:!|(/?[a-z][\w:-]*))((?:[^>\'"]|"[^"]*"|\'[^\']*\')*))>|\Z',
-    re.IGNORECASE)
-_ATTR_RE = re.compile(
-    r'([a-zA-Z][a-zA-Z0-9:\\-]*)[\t\n\r ]*=[\t\n\r ]*("[^"]*"|\'[^\']*\')')
-_STYLE_RE = re.compile(
-    r'[\t\n\r ]*([^:;\t\n\r ]*)[\t\n\r ]*:[\t\n\r ]*([^:;\t\n\r ]*)[\t\n\r ]*(?:;|\Z)'
+_WHITE_SPACE_STYLE_RE = re.compile(
+    r'^[\t\n\r ]*white-space[\t\n\r ]*:[\t\n\r ]*'
+    r'(?:(pre-wrap|pre|break-spaces)|(normal|nowrap))[\t\n\r ]*\Z',
+    re.IGNORECASE,
 )
 _REMOVING_TAGS_RE = re.compile(r'(script|style|textarea|title)$', re.IGNORECASE)
 _WS_PRESERVING_TAGS_RE = re.compile(r'pre$', re.IGNORECASE)
@@ -156,9 +153,64 @@ _HTML_WHITESPACE_RE = re.compile(r'[ \t\r\n]+')
 _TRAILING_NON_WHITESPACE_RE = re.compile(r'[^ \t\r\n]\Z')
 _TRAILING_NON_NEWLINE_RE = re.compile(r'[^\n]\Z')
 _LEADING_SPACE_RE = re.compile(r'^ ')
-_PRESERVE_WHITESPACE_STYLES_RE = re.compile(r'(pre|pre-wrap|break-spaces)$',
-                                            re.IGNORECASE)
-_COLLAPSE_WHITESPACE_STYLES_RE = re.compile(r'(normal|nowrap)$', re.IGNORECASE)
+
+
+_TAG_HEAD_RE = re.compile(r'<(?:!|(/?[a-zA-Z][a-zA-Z0-9:_-]*))')
+_ATTR_RE = re.compile(
+    r'([a-zA-Z][a-zA-Z0-9:-]*)[\t\n\r ]*'
+    r'(?:=[\t\n\r ]*(?:"([^"]*)"'
+    r"|'([^']*)'))?"
+)
+
+
+def _scan_tag_end(html, start, failed_states):
+  """Scans from start for the closing '>' outside quoted attribute values."""
+  length = len(html)
+  i = start
+  # 0 = outside quotes, 1 = inside double quotes, 2 = inside single quotes.
+  state = 0
+  while i < length:
+    if failed_states is not None:
+      bit = 1 << state
+      if failed_states[i] & bit:
+        return -1
+      failed_states[i] |= bit
+    ch = html[i]
+    if state == 0:
+      if ch == '>':
+        return i
+      if ch == '"':
+        state = 1
+      elif ch == "'":
+        state = 2
+    elif state == 1:
+      if ch == '"':
+        state = 0
+    else:
+      if ch == "'":
+        state = 0
+    i += 1
+  return -1
+
+
+def _get_style_preserves_whitespace(style):
+  for decl in style.split(';'):
+    match = _WHITE_SPACE_STYLE_RE.match(decl)
+    if match:
+      return bool(match.group(1))
+  return None
+
+
+def _get_attributes_preserve_whitespace(attrs):
+  """Returns whether style attribute preserves whitespace, or None."""
+  if not attrs:
+    return None
+
+  for match in _ATTR_RE.finditer(attrs):
+    style = match.group(2) if match.group(2) is not None else match.group(3)
+    if style is not None and match.group(1).lower() == 'style':
+      return _get_style_preserves_whitespace(style) if style else None
+  return None
 
 
 def html_to_text(value):
@@ -175,6 +227,7 @@ def html_to_text(value):
   html = str(value)
   if not isinstance(value, SanitizedHtml):
     return html
+  length = len(html)
   text = ''
   start = 0
   removing_until = ''
@@ -184,31 +237,6 @@ def html_to_text(value):
     if preserve_whitespace_stack:
       return preserve_whitespace_stack[-1][1]
     return False
-
-  def get_style_preserves_whitespace(style):
-    for match in _STYLE_RE.finditer(style):
-      style_attribute = match.group(1)
-      style_attribute_value = match.group(2)
-      if style_attribute and style_attribute.lower() == 'white-space':
-        if _PRESERVE_WHITESPACE_STYLES_RE.match(style_attribute_value):
-          return True
-        elif _COLLAPSE_WHITESPACE_STYLES_RE.match(style_attribute_value):
-          return False
-
-  def get_attributes_preserve_whitespace(attrs):
-    if not attrs:
-      return None
-
-    for match in _ATTR_RE.finditer(attrs):
-      attribute_name = match.group(1)
-      if attribute_name and attribute_name.lower() == 'style':
-        style = match.group(2)
-        if style:
-          # Strip quotes if the attribute value was quoted.
-          if style[0] == '\'' or style[0] == '"':
-            style = style[1:-1]
-          return get_style_preserves_whitespace(style)
-        return None
 
   def update_preserve_whitespace_stack(tag, attrs):
     if tag[0] == '/':
@@ -222,16 +250,65 @@ def html_to_text(value):
       preserve_whitespace_stack.append((tag, True))
     else:
       # For unspecified whitespace preservation, inherit from parent tag.
-      preserve_whitespace = get_attributes_preserve_whitespace(attrs)
+      preserve_whitespace = _get_attributes_preserve_whitespace(attrs)
       if preserve_whitespace is None:
         preserve_whitespace = should_preserve_whitespace()
 
       preserve_whitespace_stack.append((tag, preserve_whitespace))
 
-  for match in _TAG_RE.finditer(html):
-    offset = match.start()
-    tag = match.group(1).lower() if match.group(1) else None
-    attrs = match.group(2)
+  next_comment_end = -2
+  next_line_break = -2
+  next_gt = -2
+  failed_tag_states = None
+
+  pos = 0
+  while True:
+    offset = length
+    match_end = length
+    tag = None
+    attrs = ''
+    matched = False
+
+    while next_gt != -1 and pos < length:
+      head_match = _TAG_HEAD_RE.search(html, pos)
+      if not head_match:
+        break
+      lt = head_match.start()
+      if next_gt <= lt:
+        next_gt = html.find('>', lt + 1)
+      if next_gt == -1:
+        break
+
+      matched_tag = head_match.group(1)
+      if matched_tag is None and html.startswith('!--', lt + 1):
+        if next_comment_end != -1 and next_comment_end < lt + 4:
+          next_comment_end = html.find('-->', lt + 4)
+        if next_comment_end != -1:
+          if next_line_break != -1 and next_line_break < lt + 4:
+            next_line_break = html.find('\n', lt + 4)
+          if next_line_break == -1 or next_line_break >= next_comment_end:
+            offset = lt
+            match_end = next_comment_end + 3
+            matched = True
+            break
+
+      attr_start = head_match.end()
+      gt_index = _scan_tag_end(html, attr_start, failed_tag_states)
+      if gt_index != -1:
+        offset = lt
+        match_end = gt_index + 1
+        tag = matched_tag.lower() if matched_tag else None
+        attrs = html[attr_start:gt_index]
+        matched = True
+        break
+
+      if failed_tag_states is None:
+        if html.find('<', lt + 1) == -1:
+          break
+        failed_tag_states = bytearray(length)
+        _scan_tag_end(html, attr_start, failed_tag_states)
+      pos = lt + 1
+
     if not removing_until:
       chunk = html[start:offset]
       chunk = html_module.unescape(chunk)
@@ -255,7 +332,10 @@ def html_to_text(value):
           update_preserve_whitespace_stack(tag, attrs)
     elif removing_until == tag:
       removing_until = ''
-    start = match.end()
+    if not matched:
+      break
+    start = match_end
+    pos = match_end
   return text.replace('\u00A0', ' ')
   # LINT.ThenChange(
   #     ../../../../../javascript/template/soy/soyutils_usegoog.js:htmlToText,
