@@ -333,6 +333,15 @@ public final class TemplateTester {
       return check("errors()").that(Lists.transform(errors.getErrors(), SoyError::message));
     }
 
+    ImmutableList<byte[]> compiledClassBytes() {
+      compile();
+      ImmutableList.Builder<byte[]> bytes = ImmutableList.builder();
+      for (ClassData data : classData) {
+        bytes.add(data.data().clone());
+      }
+      return bytes.build();
+    }
+
     private ParamStore asParams(Map<String, ?> params) {
       return ParamStore.fromRecord(SoyValueConverter.INSTANCE.convert(params).resolve());
     }
