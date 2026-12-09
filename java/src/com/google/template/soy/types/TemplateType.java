@@ -479,6 +479,13 @@ public abstract class TemplateType extends SoyType {
         }
       }
     }
+    // Prevent widening a special-element {@attribute *} template to a generic kind (such as html
+    // or html<?>) where callers could pass extraRootElementAttributes without knowing the root tag.
+    if (srcTemplate.getAllowExtraAttributesOrExplicit()
+        && srcTemplate.getContentKind().isSpecialElementForAttributes()
+        && !this.getContentKind().equals(srcTemplate.getContentKind())) {
+      return false;
+    }
     return this.getContentKind().isAssignableFrom(srcTemplate.getContentKind());
   }
 

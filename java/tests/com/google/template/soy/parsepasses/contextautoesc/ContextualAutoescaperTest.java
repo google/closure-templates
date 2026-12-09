@@ -1571,6 +1571,358 @@ public final class ContextualAutoescaperTest {
   }
 
   @Test
+  public void strictAttributesDisallowedInSpecialElements() {
+    String[] specialTags = {
+      "<script {call attrs /}></script>",
+      "<script type=\"text/plain\" {call attrs /}></script>",
+      "<iframe {call attrs /}></iframe>",
+      "<base {call attrs /}>",
+      "<object {call attrs /}></object>",
+      "<link rel=\"stylesheet\" {call attrs /}>",
+      "<link rel=\"icon\" {call attrs /}>",
+      "<link itemprop=\"url\" {call attrs /}>",
+      "<meta http-equiv=\"refresh\" {call attrs /}>",
+      "<meta name=\"description\" {call attrs /}>",
+    };
+    for (String tag : specialTags) {
+      assertRewriteFails(
+          null,
+          join(
+              "{namespace ns}\n\n",
+              "{template main}\n",
+              "  " + tag + "\n",
+              "{/template}\n\n",
+              "{template attrs kind=\"attributes\"}\n",
+              "  data-x=\"1\"\n",
+              "{/template}"));
+    }
+
+    // Typed attributes, nullable attributes, unions containing attributes, and untyped `any`/`?`
+    // prints are rejected inside special open tags, including inside control flow.
+    String[] disallowedParamTypes = {"attributes", "attributes|null", "string|attributes", "?"};
+    for (String paramType : disallowedParamTypes) {
+      assertRewriteFails(
+          null,
+          join(
+              "{namespace ns}\n\n",
+              "{template main}\n",
+              "  {@param attrs: " + paramType + "}\n",
+              "  <iframe {$attrs}></iframe>\n",
+              "{/template}"));
+    }
+    assertRewriteFails(
+        null,
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param c: bool}\n",
+            "  {@param attrs: attributes}\n",
+            "  <script {if $c}{$attrs}{/if}></script>\n",
+            "{/template}"));
+    assertRewriteFails(
+        null,
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param xs: list<attributes>}\n",
+            "  <script {for $a in $xs}{$a}{/for}></script>\n",
+            "{/template}"));
+  }
+
+  @Test
+  public void strictAttributesAllowedInNonSpecialElementsAndPlainStringPrint() {
+    // Benign tags continue to allow kind="attributes" splices.
+    assertContextualRewriting(
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param attrs: attributes}\n",
+            "<div{$attrs |filterHtmlAttributes |whitespaceHtmlAttributes}></div>\n",
+            "{/template}"),
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param attrs: attributes}\n",
+            "  <div {$attrs}></div>\n",
+            "{/template}"));
+
+    // A plain string print (not assignable from attributes) and a kind="text" template call remain
+    // allowed in special open tags.
+    assertContextualRewriting(
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param flag: string}\n",
+            "<script{$flag |filterHtmlAttributes |whitespaceHtmlAttributes}></script>\n",
+            "{/template}"),
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param flag: string}\n",
+            "  <script {$flag}></script>\n",
+            "{/template}"));
+    assertContextualRewriting(
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "<script{call flag /}></script>\n",
+            "{/template}\n\n",
+            "{template flag kind=\"text\"}\n",
+            "async\n",
+            "{/template}"),
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  <script {call flag /}></script>\n",
+            "{/template}\n\n",
+            "{template flag kind=\"text\"}\n",
+            "  async\n",
+            "{/template}"));
+  }
+
+  @Test
+  public void extraRootElementAttributesDisallowedOnSpecialElementTemplates() {
+    String specialIframeTemplate =
+        join(
+            "{template frame kind=\"html<iframe>\"}\n",
+            "  {@attribute *}\n",
+            "  <iframe></iframe>\n",
+            "{/template}");
+
+    // Explicit extraRootElementAttributes param on a special element template call is rejected.
+    assertRewriteFails(
+        "Passing extraRootElementAttributes to a <iframe> element template is not allowed."
+            + " Use element composition with explicit attributes instead.",
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {call frame}\n",
+            "    {param extraRootElementAttributes kind=\"attributes\"}class=\"x\"{/param}\n",
+            "  {/call}\n",
+            "{/template}\n\n",
+            specialIframeTemplate));
+
+    // Forwarding data="all" to a special element {@attribute *} template is rejected, including
+    // from a relay template without {@attribute *}.
+    assertRewriteFails(
+        "Forwarding data=\"all\" to a <iframe> element template with {@attribute *} is not"
+            + " allowed. Pass explicit parameters or use element composition instead.",
+        join(
+            "{namespace ns}\n\n",
+            "{template wrapper kind=\"html<iframe>\"}\n",
+            "  {@attribute *}\n",
+            "  {call frame data=\"all\" /}\n",
+            "{/template}\n\n",
+            specialIframeTemplate));
+    assertRewriteFails(
+        "Forwarding data=\"all\" to a <iframe> element template with {@attribute *} is not"
+            + " allowed. Pass explicit parameters or use element composition instead.",
+        join(
+            "{namespace ns}\n\n",
+            "{template relay}\n",
+            "  {call frame data=\"all\" /}\n",
+            "{/template}\n\n",
+            specialIframeTemplate));
+
+    // Passing data="..." to a special element {@attribute *} template is rejected, including
+    // width-subtyped empty records.
+    assertRewriteFails(
+        "Passing data=\"...\" to a <iframe> element template with {@attribute *} is not allowed."
+            + " Pass explicit parameters or use element composition instead.",
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param d: [extraRootElementAttributes: attributes]}\n",
+            "  {call frame data=\"$d\" /}\n",
+            "{/template}\n\n",
+            specialIframeTemplate));
+    assertRewriteFails(
+        "Passing data=\"...\" to a <iframe> element template with {@attribute *} is not allowed."
+            + " Pass explicit parameters or use element composition instead.",
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param d: []}\n",
+            "  {call frame data=\"$d\" /}\n",
+            "{/template}\n\n",
+            specialIframeTemplate));
+
+    // Passing explicit extraRootElementAttributes to a call with unknown target type fails closed.
+    assertRewriteFails(
+        "Passing extraRootElementAttributes to a call with unknown target type is not allowed."
+            + " Use element composition or a typed template parameter instead.",
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param t: ?}\n",
+            "  {@param attrs: attributes}\n",
+            "  {call $t}{param extraRootElementAttributes: $attrs /}{/call}\n",
+            "{/template}"));
+
+    // Element composition with a kind="attributes" splice on a special element template is
+    // rejected, while static attributes remain allowed.
+    assertRewriteFails(
+        "Splicing kind=\"attributes\" content is not allowed inside <iframe> open tags."
+            + " Write explicit attributes directly on <iframe> instead.",
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param attrs: attributes}\n",
+            "  <{frame()} {$attrs}></>\n",
+            "{/template}\n\n",
+            specialIframeTemplate));
+
+    // Hand-written buildAttr('style', $rawString) does not inherit the compiler-rewrite exemption,
+    // including on the root tag of a special element template.
+    assertRewriteFails(
+        "Splicing kind=\"attributes\" content is not allowed inside <iframe> open tags."
+            + " Write explicit attributes directly on <iframe> instead.",
+        join(
+            "{namespace ns}\n\n",
+            "{template main kind=\"html<iframe>\"}\n",
+            "  {@param rawStyle: string}\n",
+            "  <iframe {buildAttr('style', $rawStyle)}></iframe>\n",
+            "{/template}"));
+
+    // Wildcard element templates (kind="html<?>") with {@attribute *} cannot splice implicit
+    // extraRootElementAttributes onto a special root element.
+    assertRewriteFails(
+        "Splicing kind=\"attributes\" content is not allowed inside <iframe> open tags."
+            + " Write explicit attributes directly on <iframe> instead.",
+        join(
+            "{namespace ns}\n\n",
+            "{template main kind=\"html<?>\"}\n",
+            "  {@attribute *}\n",
+            "  <iframe></iframe>\n",
+            "{/template}"));
+
+    // Call with unknown callee type in a special open tag fails closed.
+    assertRewriteFails(
+        "Splicing kind=\"attributes\" content is not allowed inside <script> open tags."
+            + " Write explicit attributes directly on <script> instead.",
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param t: ?}\n",
+            "  <script {call $t /}></script>\n",
+            "{/template}"));
+
+    // Binding extraRootElementAttributes (directly, via spread, or via function-call composition)
+    // is rejected.
+    ErrorReporter bindReporter = ErrorReporter.create();
+    SoyFileSetParserBuilder.forFileContents(
+            join(
+                "{namespace ns}\n\n",
+                "{template main}\n",
+                "  {@param attrs: attributes}\n",
+                "  {let $bound: frame.bind(record(extraRootElementAttributes: $attrs)) /}\n",
+                "  {call $bound /}\n",
+                "{/template}\n\n",
+                specialIframeTemplate))
+        .errorReporter(bindReporter)
+        .parse();
+    assertThat(bindReporter.getErrors()).hasSize(1);
+    assertThat(bindReporter.getErrors().get(0).message()).contains("extraRootElementAttributes");
+
+    ErrorReporter spreadBindReporter = ErrorReporter.create();
+    SoyFileSetParserBuilder.forFileContents(
+            join(
+                "{namespace ns}\n\n",
+                "{template main}\n",
+                "  {@param erased: []}\n",
+                "  {let $bound: frame.bind(record(...$erased)) /}\n",
+                "  {call $bound /}\n",
+                "{/template}\n\n",
+                specialIframeTemplate))
+        .errorReporter(spreadBindReporter)
+        .parse();
+    assertThat(spreadBindReporter.getErrors()).hasSize(1);
+    assertThat(spreadBindReporter.getErrors().get(0).message()).contains("with no spreads");
+
+    ErrorReporter fnCompReporter = ErrorReporter.create();
+    SoyFileSetParserBuilder.forFileContents(
+            join(
+                "{namespace ns}\n\n",
+                "{template main}\n",
+                "  {@param attrs: attributes}\n",
+                "  <{frame(extraRootElementAttributes: $attrs)}></>\n",
+                "{/template}\n\n",
+                specialIframeTemplate))
+        .errorReporter(fnCompReporter)
+        .parse();
+    assertThat(fnCompReporter.getErrors()).hasSize(1);
+    assertThat(fnCompReporter.getErrors().get(0).message()).contains("extraRootElementAttributes");
+
+    // Upcasting a special-element {@attribute *} template to html<?> or html is rejected.
+    for (String targetType : new String[] {"template () => html<?>", "template () => html"}) {
+      ErrorReporter upcastReporter = ErrorReporter.create();
+      SoyFileSetParserBuilder.forFileContents(
+              join(
+                  "{namespace ns}\n\n",
+                  "{template accept}\n",
+                  "  {@param t: " + targetType + "}\n",
+                  "  {call $t /}\n",
+                  "{/template}\n\n",
+                  "{template main}\n",
+                  "  {call accept}{param t: frame /}{/call}\n",
+                  "{/template}\n\n",
+                  specialIframeTemplate))
+          .errorReporter(upcastReporter)
+          .parse();
+      assertThat(upcastReporter.getErrors()).hasSize(1);
+      assertThat(upcastReporter.getErrors().get(0).message())
+          .contains("Type mismatch on param t: expected: " + targetType);
+    }
+
+    // Narrowing a modifiable html<?> template to a special element template is rejected.
+    ErrorReporter modifiesReporter = ErrorReporter.create();
+    SoyFileSetParserBuilder.forFileContents(
+            join(
+                "{namespace ns}\n\n",
+                "{template base kind=\"html<?>\" modifiable=\"true\"}\n",
+                "  {@attribute *}\n",
+                "  <div></div>\n",
+                "{/template}"),
+            join(
+                "{modname m}\n",
+                "{namespace ns.mod}\n",
+                "import {base} from 'no-path';\n\n",
+                "{template override visibility=\"private\" kind=\"html<iframe>\""
+                    + " modifies=\"base\"}\n",
+                "  {@attribute *}\n",
+                "  <iframe></iframe>\n",
+                "{/template}"))
+        .errorReporter(modifiesReporter)
+        .parse();
+    assertThat(modifiesReporter.getErrors()).hasSize(1);
+    assertThat(modifiesReporter.getErrors().get(0).message()).contains("incompatible");
+  }
+
+  @Test
+  public void specialElementConcatenatedAttributesAndElementDelegationAllowed() {
+    ErrorReporter errorReporter = ErrorReporter.create();
+    SoyFileSetParserBuilder.forFileContents(
+            join(
+                "{namespace ns}\n\n",
+                "{template frame kind=\"html<iframe>\"}\n",
+                "  {@attribute *}\n",
+                "  {@attribute? class: string}\n",
+                "  {@attribute? style: css}\n",
+                "  <iframe @class=\"default\" @style=\"display:block;\"></iframe>\n",
+                "{/template}\n\n",
+                "{template wrapper kind=\"html<iframe>\"}\n",
+                "  {@attribute *}\n",
+                "  <{frame()}></>\n",
+                "{/template}\n\n",
+                "{template main}\n",
+                "  <{wrapper()} class=\"x\"></>\n",
+                "{/template}"))
+        .errorReporter(errorReporter)
+        .parse();
+    assertThat(errorReporter.getErrors()).isEmpty();
+  }
+
+  @Test
   public void testStrictAttributesMustNotEndInUnquotedAttributeValue() {
     // Ensure that any final attribute-value pair is quoted -- otherwise, if the use site of the
     // value forgets to add spaces, the next attribute will be swallowed.

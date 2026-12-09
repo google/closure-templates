@@ -84,7 +84,8 @@ public final class TemplateBindingUtil {
     for (RecordType.Member member : parameters.getMembers()) {
       if (base.getParameter(member.name()) == null) {
         if (member.name().equals(TemplateType.EXTRA_ROOT_ELEMENT_ATTRIBUTES)
-            && base.getAllowExtraAttributes()) {
+            && base.getAllowExtraAttributes()
+            && !base.getContentKind().isSpecialElementForAttributes()) {
           builder.setAllowExtraAttributes(false);
           continue;
         }

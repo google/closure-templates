@@ -148,6 +148,15 @@ with
 is asking for trouble. Since the autoescaper cannot distinguish JavaScript, CSS,
 or URLs from plain HTML with those tag and attribute names, it must reject them.
 
+NOTE: Because `kind="attributes"` blocks are escaped without an enclosing
+element context, Soy disallows splicing `kind="attributes"` calls,
+`attributes`-typed or `any`/`?` prints, or unresolved calls into `<script>`,
+`<iframe>`, `<base>`, `<object>`, `<link>`, and `<meta>` open tags (as well as
+passing `extraRootElementAttributes` to element templates with those root tags).
+Write explicit attributes directly on those elements (or use static
+element-composition attributes such as `<{frame(...)} class="...">`) so Trusted
+Resource URI and other element-specific checks apply.
+
 ### Substitutions in URLs {#in_urls}
 
 Values that are substituted into different parts of URIs are treated

@@ -17,12 +17,19 @@
 package com.google.template.soy.parsepasses.contextautoesc;
 
 import com.google.auto.value.AutoValue;
+import com.google.common.base.Ascii;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.template.soy.base.internal.SanitizedContentKind;
 import com.google.template.soy.base.internal.TemplateContentKind;
+import com.google.template.soy.base.internal.TemplateContentKind.ElementContentKind;
+import com.google.template.soy.basicfunctions.BuildAttrFunction;
 import com.google.template.soy.data.SanitizedContent.ContentKind;
 import com.google.template.soy.error.ErrorReporter;
+import com.google.template.soy.exprtree.FunctionNode;
+import com.google.template.soy.exprtree.StringNode;
+import com.google.template.soy.exprtree.VarRefNode;
 import com.google.template.soy.parsepasses.contextautoesc.Context.AttributeEndDelimiter;
 import com.google.template.soy.parsepasses.contextautoesc.Context.HtmlHtmlAttributePosition;
 import com.google.template.soy.parsepasses.contextautoesc.Context.UriPart;
@@ -31,6 +38,7 @@ import com.google.template.soy.soytree.AutoImplNode;
 import com.google.template.soy.soytree.CallBasicNode;
 import com.google.template.soy.soytree.CallNode;
 import com.google.template.soy.soytree.CallParamContentNode;
+import com.google.template.soy.soytree.CallParamNode;
 import com.google.template.soy.soytree.EscapingMode;
 import com.google.template.soy.soytree.ForNode;
 import com.google.template.soy.soytree.ForNonemptyNode;
@@ -57,10 +65,17 @@ import com.google.template.soy.soytree.SoyNode.RenderUnitNode;
 import com.google.template.soy.soytree.SwitchDefaultNode;
 import com.google.template.soy.soytree.SwitchNode;
 import com.google.template.soy.soytree.TemplateNode;
+import com.google.template.soy.soytree.defn.TemplateParam;
+import com.google.template.soy.types.NullType;
+import com.google.template.soy.types.SanitizedType;
+import com.google.template.soy.types.SoyType;
 import com.google.template.soy.types.TemplateType;
+import com.google.template.soy.types.UndefinedType;
+import com.google.template.soy.types.UnionType;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
+import javax.annotation.Nullable;
 
 /**
  * Chooses appropriate escaping modes for <code>{print}</code> commands and derives templates as
@@ -84,6 +99,16 @@ import java.util.Optional;
  * </ul>
  */
 final class InferenceEngine {
+
+  /**
+   * Fully-qualified template names temporarily allowlisted for splicing {@code kind="attributes"}
+   * or passing {@code extraRootElementAttributes} into special HTML open tags ({@code script},
+   * {@code iframe}, {@code base}, {@code object}, {@code link}, {@code meta}). Do not add new
+   * entries.
+   */
+  private static final ImmutableSet<String> SPECIAL_ELEMENT_ATTRIBUTES_ALLOWLIST =
+      ImmutableSet.of(
+          );
 
   /**
    * Infer an end context for the given template and, if requested, choose escaping directives for
@@ -356,6 +381,11 @@ final class InferenceEngine {
       printNode.setHtmlContext(context.state());
       checkUriEnd();
       checkHtmlHtmlAttributePosition(printNode);
+      if (mayBeAttributes(printNode.getExpr().getType())
+          && !isImplicitExtraRootElementAttributes(printNode)
+          && !isSafeConcatenatedBuildAttr(printNode)) {
+        checkAttributesInSpecialElement(context, printNode);
+      }
 
       List<EscapingMode> escapingModes = inferences.getEscapingMode(printNode);
       Context prev = context;
@@ -530,7 +560,12 @@ final class InferenceEngine {
      */
     private Context inferCallSite(CallNode callNode, Context startContext, Inferences inferences) {
       List<TemplateType> targets = inferences.lookupTemplates(callNode);
+      checkExtraRootElementAttributesInSpecialElement(callNode, targets);
       SanitizedContentKind calleeStrictContentKind = getCommonContentKindIfStrict(targets);
+      if (calleeStrictContentKind == null
+          || calleeStrictContentKind == SanitizedContentKind.ATTRIBUTES) {
+        checkAttributesInSpecialElement(startContext, callNode);
+      }
       // Check what kind of template is being called.
       if (calleeStrictContentKind != null
           && startContext.isValidStartContextForContentKind(calleeStrictContentKind)) {
@@ -599,6 +634,148 @@ final class InferenceEngine {
     private void inferInStrictMode(RenderUnitNode node) {
       inferStrictRenderUnitNode(node, inferences, errorReporter);
     }
+
+    private boolean isImplicitExtraRootElementAttributes(PrintNode printNode) {
+      TemplateNode template = printNode.getNearestAncestor(TemplateNode.class);
+      if (template == null
+          || !(template.getTemplateContentKind() instanceof ElementContentKind elKind)
+          || elKind.getTagName().isEmpty()) {
+        return false;
+      }
+      HtmlOpenTagNode openTag = printNode.getNearestAncestor(HtmlOpenTagNode.class);
+      if (openTag == null || !openTag.isElementRoot()) {
+        return false;
+      }
+      if (printNode.getExpr().getRoot() instanceof VarRefNode varRef) {
+        return varRef.getDefnDecl() instanceof TemplateParam param
+            && param.isImplicit()
+            && param.name().equals(TemplateType.EXTRA_ROOT_ELEMENT_ATTRIBUTES);
+      }
+      return false;
+    }
+
+    private void checkAttributesInSpecialElement(Context currentContext, SoyNode node) {
+      if ((currentContext.state() != HtmlContext.HTML_TAG
+              && currentContext.state() != HtmlContext.HTML_ATTRIBUTE_NAME)
+          || currentContext.elType() == Context.ElementType.NONE) {
+        return;
+      }
+      if (!(node.getNearestAncestor(HtmlTagNode.class) instanceof HtmlOpenTagNode openTag)) {
+        return;
+      }
+      String tagName = openTag.getTagName().getTagString();
+      if (!ElementContentKind.isSpecialElementForAttributesTagName(tagName)
+          || isAllowlistedForSpecialElementAttributes(node)) {
+        return;
+      }
+      String lowerTag = Ascii.toLowerCase(tagName);
+      throw SoyAutoescapeException.createWithNode(
+          String.format(
+              "Splicing kind=\"attributes\" content is not allowed inside <%s> open tags."
+                  + " Write explicit attributes directly on <%s> instead.",
+              lowerTag, lowerTag),
+          node);
+    }
+
+    private void checkExtraRootElementAttributesInSpecialElement(
+        CallNode callNode, List<TemplateType> targets) {
+      if (isAllowlistedForSpecialElementAttributes(callNode)) {
+        return;
+      }
+      if (targets.isEmpty()) {
+        // Only fail closed when type checking ran (SoyFormatter runs without types or metadata).
+        if (callNode instanceof CallBasicNode basicCall
+            && basicCall.getCalleeExpr().getType() != null) {
+          for (CallParamNode param : callNode.getChildren()) {
+            if (param.getKey().identifier().equals(TemplateType.EXTRA_ROOT_ELEMENT_ATTRIBUTES)) {
+              throw SoyAutoescapeException.createWithNode(
+                  "Passing extraRootElementAttributes to a call with unknown target type is not"
+                      + " allowed. Use element composition or a typed template parameter instead.",
+                  param);
+            }
+          }
+        }
+        return;
+      }
+      Optional<String> specialTagName =
+          targets.stream()
+              .filter(t ->
+                  t.getAllowExtraAttributesOrExplicit()
+                      && t.getContentKind().isSpecialElementForAttributes())
+              .map(t -> Ascii.toLowerCase(((ElementContentKind) t.getContentKind()).getTagName()))
+              .findFirst();
+      if (specialTagName.isEmpty()) {
+        return;
+      }
+      String tag = specialTagName.get();
+      for (CallParamNode param : callNode.getChildren()) {
+        if (param.getKey().identifier().equals(TemplateType.EXTRA_ROOT_ELEMENT_ATTRIBUTES)) {
+          throw SoyAutoescapeException.createWithNode(
+              String.format(
+                  "Passing extraRootElementAttributes to a <%s> element template is not allowed."
+                      + " Use element composition with explicit attributes instead.",
+                  tag),
+              param);
+        }
+      }
+      if (callNode.isPassingAllData()) {
+        throw SoyAutoescapeException.createWithNode(
+            String.format(
+                "Forwarding data=\"all\" to a <%s> element template with {@attribute *} is not"
+                    + " allowed. Pass explicit parameters or use element composition instead.",
+                tag),
+            callNode);
+      } else if (callNode.isPassingData()) {
+        throw SoyAutoescapeException.createWithNode(
+            String.format(
+                "Passing data=\"...\" to a <%s> element template with {@attribute *} is not"
+                    + " allowed. Pass explicit parameters or use element composition instead.",
+                tag),
+            callNode);
+      }
+    }
+  }
+
+  // Construct UnionType directly instead of calling SoyTypes.unionWithNullish so InferenceEngine
+  // class initialization stays free of proto descriptor loading in stripped SoyFormatter jars.
+  private static final SoyType NULLISH_CSS_TYPE =
+      UnionType.of(
+          SanitizedType.StyleType.getInstance(),
+          NullType.getInstance(),
+          UndefinedType.getInstance());
+
+  private static boolean isSafeConcatenatedBuildAttr(PrintNode printNode) {
+    if (!(printNode.getExpr().getRoot() instanceof FunctionNode func)
+        || !func.isResolved()
+        || !(func.getSoyFunction() instanceof BuildAttrFunction)
+        || func.numChildren() == 0
+        || !(func.getChild(0) instanceof StringNode attrName)) {
+      return false;
+    }
+    String name = attrName.getValue();
+    if (!BuildAttrFunction.CONCATENATED_ATTRIBUTES.contains(name)) {
+      return false;
+    }
+    if (name.equals("style")) {
+      for (int i = 1; i < func.numChildren(); i++) {
+        SoyType argType = func.getChild(i).getType();
+        if (argType == null || !NULLISH_CSS_TYPE.isAssignableFromStrict(argType)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private static boolean isAllowlistedForSpecialElementAttributes(SoyNode node) {
+    TemplateNode template = node.getNearestAncestor(TemplateNode.class);
+    return template != null
+        && SPECIAL_ELEMENT_ATTRIBUTES_ALLOWLIST.contains(template.getTemplateName());
+  }
+
+  private static boolean mayBeAttributes(@Nullable SoyType type) {
+    // Skip untyped ASTs (for example SoyFormatter, which runs without type checking).
+    return type != null && type.isAssignableFromStrict(SanitizedType.AttributesType.getInstance());
   }
 
   //

@@ -20,13 +20,14 @@ import static com.google.common.truth.Truth.assertWithMessage;
 
 import com.google.common.base.Ascii;
 import com.google.common.base.Joiner;
-import com.google.common.collect.ImmutableSet;
 import com.google.template.soy.SoyFileSetParser.ParseResult;
 import com.google.template.soy.base.internal.SanitizedContentKind;
 import com.google.template.soy.error.ErrorReporter;
 import com.google.template.soy.exprtree.FunctionNode;
 import com.google.template.soy.exprtree.StringNode;
-import com.google.template.soy.shared.restricted.SoyFunction;
+import com.google.template.soy.plugin.restricted.SoySourceFunction;
+import com.google.template.soy.shared.restricted.Signature;
+import com.google.template.soy.shared.restricted.SoyFunctionSignature;
 import com.google.template.soy.soytree.PrintNode;
 import com.google.template.soy.soytree.SoyTreeUtils;
 import com.google.template.soy.soytree.TemplateNode;
@@ -287,17 +288,10 @@ public final class InferenceEngineTest {
             ""));
   }
 
-  private static final class AssertFunction implements SoyFunction {
-    @Override
-    public String getName() {
-      return "assert";
-    }
-
-    @Override
-    public ImmutableSet<Integer> getValidArgsSizes() {
-      return ImmutableSet.of(1);
-    }
-  }
+  @SoyFunctionSignature(
+      name = "assert",
+      value = @Signature(parameterTypes = "string", returnType = "string"))
+  private static final class AssertFunction implements SoySourceFunction {}
 
   private static void assertTransitions(SanitizedContentKind kind, String src) {
     ParseResult result =
@@ -309,7 +303,7 @@ public final class InferenceEngineTest {
                     + " stricthtml=\"false\"}"
                     + src
                     + "{/template}")
-            .addSoyFunction(new AssertFunction())
+            .addSoySourceFunction(new AssertFunction())
             // typically the default is what we want but in this case disable desugaring so the
             // html nodes are preserved and the autoescaper can see them
             .desugarHtmlNodes(false)

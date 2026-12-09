@@ -38,6 +38,7 @@ import com.google.template.soy.error.SoyErrorKind.StyleAllowance;
 import com.google.template.soy.error.SoyErrors;
 import com.google.template.soy.exprtree.ExprNode;
 import com.google.template.soy.exprtree.MethodCallNode;
+import com.google.template.soy.exprtree.RecordLiteralNode;
 import com.google.template.soy.internal.proto.Field;
 import com.google.template.soy.internal.proto.Int64ConversionMode;
 import com.google.template.soy.shared.restricted.SoyMethod;
@@ -53,6 +54,7 @@ import com.google.template.soy.types.SoyType;
 import com.google.template.soy.types.SoyTypeRegistry;
 import com.google.template.soy.types.SoyTypes;
 import com.google.template.soy.types.TemplateBindingUtil;
+import com.google.template.soy.types.TemplateType;
 import com.google.template.soy.types.UndefinedType;
 import com.google.template.soy.types.UnknownType;
 import java.util.ArrayList;
@@ -402,6 +404,16 @@ public enum BuiltinMethod implements SoyMethod {
         errorReporter.report(param.getSourceLocation(), BIND_PARAMETER_MUST_BE_RECORD_LITERAL);
         return UnknownType.getInstance();
       }
+      if (SoyTypes.flattenUnion(baseType)
+              .anyMatch(t ->
+                  t instanceof TemplateType templateType
+                      && templateType.getAllowExtraAttributesOrExplicit()
+                      && templateType.getContentKind().isSpecialElementForAttributes())
+          && ((RecordLiteralNode) param)
+              .getChildren().stream().anyMatch(c -> c.getKind() == ExprNode.Kind.SPREAD_OP_NODE)) {
+        errorReporter.report(param.getSourceLocation(), BIND_PARAMETER_MUST_NOT_CONTAIN_SPREADS);
+        return UnknownType.getInstance();
+      }
       return TemplateBindingUtil.bindParameters(
           baseType,
           param.getType().asType(RecordType.class),
@@ -434,6 +446,10 @@ public enum BuiltinMethod implements SoyMethod {
   private static final SoyErrorKind BIND_PARAMETER_MUST_BE_RECORD_LITERAL =
       SoyErrorKind.of(
           "Parameter to bind() must be a record literal.",
+          Impression.ERROR_BUILTIN_METHOD_BIND_PARAMETER_MUST_BE_RECORD_LITERAL);
+  private static final SoyErrorKind BIND_PARAMETER_MUST_NOT_CONTAIN_SPREADS =
+      SoyErrorKind.of(
+          "Parameter to bind() must be a record literal with no spreads.",
           Impression.ERROR_BUILTIN_METHOD_BIND_PARAMETER_MUST_BE_RECORD_LITERAL);
   public static final SoyErrorKind METHOD_INVALID_PARAM_TYPES =
       SoyErrorKind.of(

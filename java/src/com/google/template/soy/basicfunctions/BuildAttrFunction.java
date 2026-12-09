@@ -16,6 +16,7 @@
 
 package com.google.template.soy.basicfunctions;
 
+import com.google.common.collect.ImmutableSet;
 import com.google.errorprone.annotations.Immutable;
 import com.google.template.soy.plugin.java.restricted.JavaPluginContext;
 import com.google.template.soy.plugin.java.restricted.JavaValue;
@@ -54,6 +55,10 @@ import java.util.List;
     })
 public final class BuildAttrFunction
     implements SoyJavaSourceFunction, SoyJavaScriptSourceFunction, SoyPythonSourceFunction {
+
+  /** HTML attribute names supported for concatenated {@code @attr} element composition. */
+  public static final ImmutableSet<String> CONCATENATED_ATTRIBUTES =
+      ImmutableSet.of("class", "style", "jsdata", "jsaction", "jsmodel");
 
   @Override
   public JavaScriptValue applyForJavaScriptSource(

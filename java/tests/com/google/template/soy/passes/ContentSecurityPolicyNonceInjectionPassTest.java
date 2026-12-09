@@ -489,38 +489,27 @@ public final class ContentSecurityPolicyNonceInjectionPassTest {
             "  {@param c: bool}\n",
             "  {@param x: int}\n",
             "  {@param xs: list<string>}\n",
-            "  {@param attrs: attributes}\n",
+            "  {@param attrName: string}\n",
             "<link rel='modulepreload' href='foo.js'{if $c} as='style'{/if}>",
             "<link rel='modulepreload' href='foo.js'{if $c} as='script'{else} as='style'{/if}>",
             "<link rel='modulepreload' href='foo.js'{switch $x}{case 1} as='style'{/switch}>",
             "<link rel='modulepreload' href='foo.js'{for $item in $xs} as='json'"
                 + " data-i='{$item |escapeHtmlAttribute}'{/for}>",
-            "<link rel='modulepreload' href='foo.js'{$attrs |filterHtmlAttributes"
-                + " |whitespaceHtmlAttributes}>",
-            "<link rel='modulepreload' href='foo.js'{if $c}{$attrs |filterHtmlAttributes"
-                + " |whitespaceHtmlAttributes}{/if}>",
-            "<link rel='modulepreload' href='foo.js'{call myAttrs /}>\n",
-            "{/template}\n\n",
-            "{template myAttrs kind=\"attributes\"}\n",
-            "as='style'\n",
+            "<link rel='modulepreload' href='foo.js' {$attrName |filterHtmlAttributes}=\"style\""
+                + ">\n",
             "{/template}"),
         join(
             "{template foo}\n",
             "  {@param c: bool}\n",
             "  {@param x: int}\n",
             "  {@param xs: list<string>}\n",
-            "  {@param attrs: attributes}\n",
+            "  {@param attrName: string}\n",
             "<link rel='modulepreload' href='foo.js' {if $c}as='style'{/if}>",
             "<link rel='modulepreload' href='foo.js' {if $c}as='script'{else}as='style'{/if}>",
             "<link rel='modulepreload' href='foo.js' {switch $x}{case 1}as='style'{/switch}>",
             "<link rel='modulepreload' href='foo.js' {for $item in $xs}as='json'"
                 + " data-i='{$item}'{/for}>",
-            "<link rel='modulepreload' href='foo.js' {$attrs}>",
-            "<link rel='modulepreload' href='foo.js' {if $c}{$attrs}{/if}>",
-            "<link rel='modulepreload' href='foo.js' {call myAttrs /}>\n",
-            "{/template}\n\n",
-            "{template myAttrs kind=\"attributes\"}\n",
-            "as='style'\n",
+            "<link rel='modulepreload' href='foo.js' {$attrName}=\"style\">\n",
             "{/template}"));
   }
 
@@ -545,30 +534,6 @@ public final class ContentSecurityPolicyNonceInjectionPassTest {
     String output = soyTree.getChild(0).toSourceString();
     assertThat(output).doesNotContain("csp_nonce");
     assertThat(output).doesNotContain("nonce=");
-  }
-
-  @Test
-  public void testPreload_as_withDynamicAttributes() {
-    assertInjected(
-        join(
-            "{template foo}\n",
-            "  {@param attrs: attributes}\n",
-            DEFN_STYLE,
-            "<link rel='preload' as='style' href='foo.css'{$attrs |filterHtmlAttributes"
-                + " |whitespaceHtmlAttributes}"
-                + NONCE_STYLE
-                + ">",
-            "<link rel='modulepreload' as='style' href='foo.css'{$attrs |filterHtmlAttributes"
-                + " |whitespaceHtmlAttributes}"
-                + NONCE_STYLE
-                + ">\n",
-            "{/template}"),
-        join(
-            "{template foo}\n",
-            "  {@param attrs: attributes}\n",
-            "<link rel='preload' as='style' href='foo.css' {$attrs}>",
-            "<link rel='modulepreload' as='style' href='foo.css' {$attrs}>\n",
-            "{/template}"));
   }
 
   @Test

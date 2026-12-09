@@ -18,11 +18,14 @@ package com.google.template.soy.base.internal;
 
 import static com.google.common.base.Preconditions.checkNotNull;
 
+import com.google.common.base.Ascii;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSortedSet;
 import com.google.template.soy.compilermetrics.Impression;
 import com.google.template.soy.error.SoyErrorKind;
 import java.util.Optional;
+import javax.annotation.Nullable;
 
 /**
  * The different types for template kind="" values. These have a many-to-one relationship with
@@ -143,6 +146,24 @@ public abstract class TemplateContentKind {
     private static final String WILDCARD_CHAR = "?";
     public static final ElementContentKind WILDCARD = new ElementContentKind("");
 
+    private static final ImmutableSet<String> SPECIAL_ELEMENT_FOR_ATTRIBUTES_TAG_NAMES =
+        ImmutableSet.of("base", "iframe", "link", "meta", "object", "script");
+
+    /**
+     * Returns true if {@code tagName} is an HTML element whose attributes have stricter escaping
+     * requirements than {@code kind="attributes"} (or whose element type can change via spliced
+     * attributes such as {@code rel} or {@code http-equiv}).
+     */
+    public static boolean isSpecialElementForAttributesTagName(@Nullable String tagName) {
+      return tagName != null
+          && SPECIAL_ELEMENT_FOR_ATTRIBUTES_TAG_NAMES.contains(Ascii.toLowerCase(tagName));
+    }
+
+    @Override
+    public boolean isSpecialElementForAttributes() {
+      return isSpecialElementForAttributesTagName(tagName);
+    }
+
     public static ElementContentKind valueOf(String tag) {
       if (WILDCARD_CHAR.equals(tag) || tag.isEmpty()) {
         return WILDCARD;
@@ -203,6 +224,14 @@ public abstract class TemplateContentKind {
 
   /** Returns the sanitized content type for this template kind. */
   public abstract SanitizedContentKind getSanitizedContentKind();
+
+  /**
+   * Returns true if this content kind represents an HTML element whose attributes have stricter
+   * escaping requirements than {@code kind="attributes"}.
+   */
+  public boolean isSpecialElementForAttributes() {
+    return false;
+  }
 
   @Override
   public abstract boolean equals(Object o);

@@ -135,6 +135,12 @@ final class CheckModifiableTemplatesPass implements CompilerFilePass {
     if (!baseType.getContentKind().isAssignableFrom(overrideType.getContentKind())) {
       return false;
     }
+    // Disallow narrowing html<?> to a special element unconditionally, since callers of the base
+    // template escape element-composition attributes (such as src) under ElementType.NORMAL.
+    if (overrideType.getContentKind().isSpecialElementForAttributes()
+        && !baseType.getContentKind().equals(overrideType.getContentKind())) {
+      return false;
+    }
 
     // Any required parameters in base template must be present in override template.
     for (Entry<String, Parameter> entry : baseType.getParameterMap().entrySet()) {

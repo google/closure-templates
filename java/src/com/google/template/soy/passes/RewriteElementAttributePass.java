@@ -32,6 +32,7 @@ import com.google.template.soy.base.internal.SanitizedContentKind;
 import com.google.template.soy.base.internal.TemplateContentKind.ElementContentKind;
 import com.google.template.soy.basetree.CopyState;
 import com.google.template.soy.basicfunctions.BasicFunctions;
+import com.google.template.soy.basicfunctions.BuildAttrFunction;
 import com.google.template.soy.compilermetrics.Impression;
 import com.google.template.soy.error.ErrorReporter;
 import com.google.template.soy.error.SoyErrorKind;
@@ -547,11 +548,10 @@ final class RewriteElementAttributePass implements CompilerFileSetPass {
     return node.getStaticKey() != null ? node.getStaticKey() : getMergingKey(node);
   }
 
-  private static final ImmutableSet<String> CONCATENATED_ATTRIBUTES =
-      ImmutableSet.of("@class", "@style", "@jsdata", "@jsaction", "@jsmodel");
-
   private boolean isConcatenatedAttribute(HtmlAttributeNode node) {
-    return getStaticOrMergingKey(node) != null
-        && CONCATENATED_ATTRIBUTES.contains(getStaticOrMergingKey(node));
+    String key = getStaticOrMergingKey(node);
+    return key != null
+        && key.startsWith("@")
+        && BuildAttrFunction.CONCATENATED_ATTRIBUTES.contains(key.substring(1));
   }
 }

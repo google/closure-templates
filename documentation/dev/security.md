@@ -329,6 +329,15 @@ Short-form commands don't need the `kind` attribute because they pass values
 rather than constructing strings, and values keep whatever kind they already
 have.
 
+NOTE: `kind="attributes"` blocks are escaped without knowing which HTML element
+they will be placed on, so splicing `kind="attributes"` calls,
+`attributes`-typed or `any`/`?` prints, or unresolved calls inside `<script>`,
+`<iframe>`, `<base>`, `<object>`, `<link>`, or `<meta>` open tags (or passing
+`extraRootElementAttributes` to element templates with those root tags) is
+disallowed. Write explicit attributes directly on those tags (or pass static
+element-composition attributes such as `<{frame(...)} class="...">`) so the
+autoescaper enforces element-specific types such as `trusted_resource_uri`.
+
 ### Passing parameters to strict templates {#passing_params}
 
 For ordinary content that doesn't contain markup, you can just pass in the
