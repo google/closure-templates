@@ -1107,29 +1107,30 @@ public class RenderVisitor extends AbstractSoyNodeVisitor<Void> {
       } else if (child instanceof ImportNode) {
         ImportNode importNode = (ImportNode) child;
         if (importNode.getImportType() == ImportType.TEMPLATE) {
-          importNode.visitVars(
-              (var) -> {
-                if (var.getSymbolKind() == SymbolKind.CONST) {
-                  // Any nested vardefn of a template module import that is not a template type must
-                  // be a constant.
-                  env.bind(
-                      var,
-                      SoyValueConverter.INSTANCE.convertLazy(
-                          // Bind this lazily since we process every import for every template in
-                          // the file.
-                          () -> {
-                            ConstNode constNode =
-                                constants.get(
-                                    SourceLogicalPath.create(importNode.getPath()),
-                                    var.getSymbol());
-                            return eval(env, constNode.getExpr(), constNode);
-                          }));
-                } else if (var.getSymbolKind() == SymbolKind.EXTERN) {
-                  ExternNode externNode =
-                      externs.get(var.getSourceFilePath(), var.getSymbol()).get(0);
-                  env.bind(var, TofuFunctionValue.create(externNode));
-                }
-              });
+          importNode.visitVars(var -> {
+            if (var.getSymbolKind() == SymbolKind.CONST) {
+              // Any nested vardefn of a template module import that is not a template type must
+              // be a constant.
+              env.bind(
+                  var,
+                  SoyValueConverter.INSTANCE.convertLazy(
+                      // Bind this lazily since we process every import for every template in
+                      // the file.
+                      () -> {
+                        ConstNode constNode =
+                            constants.get(
+                                SourceLogicalPath.create(importNode.getPath()), var.getSymbol());
+                        return eval(env, constNode.getExpr(), constNode);
+                      }));
+            } else if (var.getSymbolKind() == SymbolKind.EXTERN) {
+              ExternNode externNode =
+                  externs.get(var.getSourceFilePath(), var.getSymbol()).stream()
+                      .filter(ExternNode::isExported)
+                      .findFirst()
+                      .orElseThrow();
+              env.bind(var, TofuFunctionValue.create(externNode));
+            }
+          });
         }
       } else if (child instanceof ExternNode) {
         ExternNode externNode = (ExternNode) child;
