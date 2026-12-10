@@ -501,4 +501,54 @@ public final class FileSetMetadataTest {
             null);
     assertThat(depsMetadata.getNamespaceIndex().get("ns").path()).isEqualTo("file1.soy");
   }
+
+  @Test
+  public void testExternGetSignatureProto() {
+    ParseResult parseResult =
+        SoyFileSetParserBuilder.forSuppliers(
+                SoyFileSupplier.Factory.create(
+                    "{namespace ns}\n"
+                        + "{export extern fn: (x: string) => bool}\n"
+                        + "  {autoimpl}{return true /}{/autoimpl}\n"
+                        + "{/extern}\n",
+                    FILE_PATH))
+            .parse();
+
+    FileMetadata.Extern astExtern =
+        Iterables.getOnlyElement(
+            parseResult.registry().getFile(FILE_PATH.asLogicalPath()).getExterns("fn"));
+    assertThat(astExtern.getSignatureProto()).isNull();
+
+    FunctionTypeP rawSignature =
+        FunctionTypeP.newBuilder()
+            .addParameters(
+                FunctionTypeP.Parameter.newBuilder()
+                    .setName("x")
+                    .setType(SoyTypeP.newBuilder().setPrimitive(SoyTypeP.PrimitiveTypeP.STRING)))
+            .setReturnType(SoyTypeP.newBuilder().setPrimitive(SoyTypeP.PrimitiveTypeP.BOOL))
+            .build();
+    FileSetMetadata depsMetadata =
+        Metadata.metadataForDeps(
+            ImmutableList.of(
+                CompilationUnitAndKind.create(
+                    SoyFileKind.DEP,
+                    CompilationUnit.newBuilder()
+                        .addFile(
+                            SoyFileP.newBuilder()
+                                .setNamespace("ns")
+                                .setFilePath(FILE_PATH.path())
+                                .addExterns(
+                                    ExternP.newBuilder()
+                                        .setName("fn")
+                                        .setAutoImpl(true)
+                                        .setSignature(rawSignature)))
+                        .build())),
+            ErrorReporter.exploding(),
+            /* typeRegistry= */ null);
+
+    FileMetadata.Extern depsExtern =
+        Iterables.getOnlyElement(depsMetadata.getFile(FILE_PATH.asLogicalPath()).getExterns("fn"));
+    assertThat(depsExtern.getSignatureProto()).isEqualTo(rawSignature);
+    assertThat(depsExtern).isEqualTo(astExtern);
+  }
 }
