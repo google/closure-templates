@@ -586,6 +586,7 @@ public final class Metadata {
                                   context().typeRegistry(),
                                   getPath(),
                                   context().errorReporter()),
+                          e.getSignature(),
                           e.getAutoImpl(),
                           ExternImpl.Java.of(e))));
     }
@@ -720,6 +721,7 @@ public final class Metadata {
         node.getSourceLocation().getFilePath().asLogicalPath(),
         node.getIdentifier().identifier(),
         node.getType(),
+        /* signatureProto= */ null,
         node.getAutoImpl().isPresent(),
         ExternImpl.Java.of(node.getJavaImpl()));
   }
@@ -905,13 +907,19 @@ public final class Metadata {
   @AutoValue
   abstract static class ExternImpl implements FileMetadata.Extern {
 
+    // Stored outside AutoValue equality so AST-backed and header-backed Externs remain equal.
+    @Nullable private FunctionTypeP signatureProto;
+
     private static ExternImpl of(
         SourceLogicalPath path,
         String name,
         FunctionType signature,
+        @Nullable FunctionTypeP signatureProto,
         boolean autoImpl,
         JavaImpl java) {
-      return new AutoValue_Metadata_ExternImpl(path, name, signature, autoImpl, java);
+      ExternImpl impl = new AutoValue_Metadata_ExternImpl(path, name, signature, autoImpl, java);
+      impl.signatureProto = signatureProto;
+      return impl;
     }
 
     @Override
@@ -922,6 +930,12 @@ public final class Metadata {
 
     @Override
     public abstract FunctionType getSignature();
+
+    @Nullable
+    @Override
+    public FunctionTypeP getSignatureProto() {
+      return signatureProto;
+    }
 
     @Override
     public abstract boolean hasAutoImpl();
