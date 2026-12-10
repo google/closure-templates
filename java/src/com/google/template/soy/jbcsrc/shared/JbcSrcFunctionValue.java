@@ -20,12 +20,15 @@ import com.google.auto.value.AutoValue;
 import com.google.common.base.Preconditions;
 import com.google.common.base.VerifyException;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.protobuf.Message;
 import com.google.template.soy.base.internal.FunctionalInterfaceUtil;
 import com.google.template.soy.base.internal.NumericCoercions;
 import com.google.template.soy.data.LoggingAdvisingAppendable;
 import com.google.template.soy.data.SoyValue;
 import com.google.template.soy.data.SoyValueConverter;
+import com.google.template.soy.data.SoyValueUnconverter;
 import com.google.template.soy.data.restricted.UndefinedData;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandleProxies;
@@ -35,6 +38,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import javax.annotation.Nullable;
 
 /** Runtime type for function pointers. */
@@ -228,7 +232,13 @@ public abstract class JbcSrcFunctionValue extends SoyValue {
     return Preconditions.checkNotNull(method, "%s#%s", clazz.getName(), name);
   }
 
-  /** Adapts the value to the expected class. */
+  /**
+   * Adapts a value between two jbcsrc runtime representations of the same Soy value (e.g. a boxed
+   * {@link SoyValue} vs. an unboxed {@code List<SoyValueProvider>}), as when a function pointer's
+   * static types differ from the extern's. Unlike {@link SoyValueUnconverter} (and {@link
+   * #adaptReturn}), this stays within jbcsrc's runtime types and does not recursively unconvert
+   * collection elements into plain Java objects.
+   */
   @Nullable
   public static Object adaptExternValue(@Nullable Object val, Class<?> expected) {
     if (SoyValue.class.isAssignableFrom(expected)) {
@@ -260,14 +270,52 @@ public abstract class JbcSrcFunctionValue extends SoyValue {
     return val;
   }
 
-  /** Adapt return value of Soy extern to what Java expects. */
-  public static Object adaptReturn(Object val, Class<?> returnType) {
+  /**
+   * Adapts the return value of a Soy function to the return type of a Java functional interface.
+   *
+   * <p>Soy null becomes Java null, and so does undefined unless {@code returnType} can hold {@link
+   * UndefinedData}. Any other value is returned as a {@link SoyValue} only if {@code returnType} is
+   * a {@code SoyValue} type; otherwise it is unconverted to a plain Java value, including the
+   * elements of lists, sets and maps, and then coerced to a numeric or Immutable* return type.
+   */
+  @Nullable
+  public static Object adaptReturn(@Nullable Object val, Class<?> returnType) {
+    if (val instanceof List<?> || SoyValue.class.isAssignableFrom(returnType)) {
+      val = SoyValueConverter.INSTANCE.convert(val).resolve();
+    }
+    if (val instanceof SoyValue sv) {
+      if (sv.isNullish()) {
+        return !sv.isNull() && returnType.isInstance(sv) ? sv : null;
+      }
+      if (returnType != Object.class && returnType.isInstance(sv)) {
+        return sv;
+      }
+      val = SoyValueUnconverter.unconvert(sv);
+    }
+    if (val == null) {
+      return null;
+    }
     // TODO(b/407056315): This is probably incomplete.
     if (returnType == int.class || returnType == Integer.class) {
       return ((Number) val).intValue();
     }
     if (returnType == float.class || returnType == Float.class) {
       return ((Number) val).floatValue();
+    }
+    if (returnType == double.class || returnType == Double.class) {
+      return ((Number) val).doubleValue();
+    }
+    if (returnType == long.class || returnType == Long.class) {
+      return ((Number) val).longValue();
+    }
+    if (returnType == ImmutableList.class && val instanceof Iterable<?> iterable) {
+      return ImmutableList.copyOf(iterable);
+    }
+    if (returnType == ImmutableSet.class && val instanceof Iterable<?> iterable) {
+      return ImmutableSet.copyOf(iterable);
+    }
+    if (returnType == ImmutableMap.class && val instanceof Map<?, ?> map) {
+      return ImmutableMap.copyOf(map);
     }
     return val;
   }

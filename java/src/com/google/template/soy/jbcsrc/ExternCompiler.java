@@ -32,6 +32,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Streams;
 import com.google.template.soy.base.internal.TypeReference;
 import com.google.template.soy.data.SoyValue;
+import com.google.template.soy.data.restricted.UndefinedData;
 import com.google.template.soy.exprtree.ExprNode;
 import com.google.template.soy.internal.proto.JavaQualifiedNames;
 import com.google.template.soy.jbcsrc.ConstantsCompiler.ConstantVariables;
@@ -61,8 +62,10 @@ import com.google.template.soy.soytree.Metadata;
 import com.google.template.soy.soytree.SoyFileNode;
 import com.google.template.soy.types.FunctionType;
 import com.google.template.soy.types.FunctionType.Parameter;
+import com.google.template.soy.types.ListType;
 import com.google.template.soy.types.MapType;
 import com.google.template.soy.types.MessageType;
+import com.google.template.soy.types.SetType;
 import com.google.template.soy.types.SoyProtoEnumType;
 import com.google.template.soy.types.SoyProtoType;
 import com.google.template.soy.types.SoyType;
@@ -257,9 +260,7 @@ public final class ExternCompiler {
       body =
           Statement.returnExpression(
               adaptReturnType(
-                  returnType,
-                  extern.getType().getReturnType(),
-                  extMethodRef.invoke(adaptedParams)));
+                  extern.getType().getReturnType(), extMethodRef.invoke(adaptedParams)));
     }
 
     checkState(body.isTerminal());
@@ -312,22 +313,14 @@ public final class ExternCompiler {
    * callers of this extern need to adapt to. These are not the types of the user-provided Java
    * implementation of the extern.
    *
-   * <p>Extern implementations generally want unboxed and nullable values. The templates may have
-   * unboxed or boxed values. So we make the boundary here unboxed and nullable to avoid boxing
-   * between the template and generated method since we would then just unbox before passing to the
-   * implementation.
+   * <p>Non-nullish types use their unboxed representation when available; nullish types are boxed
+   * as {@link SoyValue} to preserve their full {@link SoyType} (including null vs. undefined)
+   * across extern boundaries.
    */
   static SoyRuntimeType getRuntimeType(SoyType type) {
-    SoyType nonNullable = SoyTypes.excludeNullish(type.getEffectiveType());
-    SoyRuntimeType runtimeType =
-        SoyRuntimeType.getUnboxedType(nonNullable)
-            .orElseGet(() -> SoyRuntimeType.getBoxedType(nonNullable));
-    if (!nonNullable.isEffectivelyEqual(type)
-        && BytecodeUtils.isPrimitive(runtimeType.runtimeType())) {
-      // int|null -> SoyValue
-      runtimeType = SoyRuntimeType.getBoxedType(type);
-    }
-    return runtimeType;
+    SoyType effective = type.getEffectiveType();
+    return SoyRuntimeType.getUnboxedType(effective)
+        .orElseGet(() -> SoyRuntimeType.getBoxedType(effective));
   }
 
   static Method buildMemberMethod(
@@ -366,7 +359,10 @@ public final class ExternCompiler {
   /**
    * Adapts a soy value to a Java value to be passed to the Java implementation of the extern.
    *
-   * <p>Extern implementations expect Java null for Soy null values.
+   * <p>Extern implementations expect Java null for Soy null values. Undefined is passed as Java
+   * null as well, unless the Java parameter type can hold {@link UndefinedData} (e.g. {@link
+   * SoyValue} or {@code Object}). {@code TofuValueFactory#adaptValueToJava} and {@code
+   * JbcSrcFunctionValue#adaptReturn} implement the same rule.
    */
   private static Expression adaptParameter(
       Expression param, TypeInfo javaTypeInfo, SoyType soyType, TemplateParameterLookup vars) {
@@ -380,12 +376,14 @@ public final class ExternCompiler {
 
     // If expecting a bland 'SoyValue', just box the expr.
     // If we expect a specific SoyValue subclass, then box + cast.
-    if (javaType.equals(BytecodeUtils.SOY_VALUE_TYPE)
-        || javaType.equals(BytecodeUtils.PRIMITIVE_DATA_TYPE)
-        || (javaTypeInfo.classOptional().isPresent()
-            && SoyValue.class.isAssignableFrom(javaTypeInfo.classOptional().get()))) {
-      // NullData -> null, UndefinedData -> UndefinedData
-      return actualParam.boxWithSoyNullAsJavaNull().checkedCast(javaType);
+    Class<?> targetClass = javaTypeInfo.classOptional().orElse(null);
+    if (targetClass != null && SoyValue.class.isAssignableFrom(targetClass)) {
+      // NullData -> null; preserve UndefinedData only if the target type accepts it.
+      Expression boxed =
+          targetClass.isAssignableFrom(UndefinedData.class)
+              ? actualParam.boxWithSoyNullAsJavaNull()
+              : actualParam.boxWithSoyNullishAsJavaNull();
+      return boxed.checkedCast(javaType);
     }
 
     // Otherwise, we're an unboxed type (non-SoyValue).
@@ -542,7 +540,7 @@ public final class ExternCompiler {
       }
       return actualParam.isBoxed()
           ? JbcSrcExternRuntime.UNBOX_OBJECT.invoke(actualParam)
-          // Unbox nested data structures in unboxed list/set.
+          // Unbox nested data structures in unboxed list.
           : JbcSrcExternRuntime.UNBOX_OBJECT_CONTENTS.invoke(actualParam);
     }
 
@@ -589,76 +587,80 @@ public final class ExternCompiler {
     return coerced;
   }
 
-  /**
-   * Adapts the return value of the extern Java implementation to the expected Soy value.
-   *
-   * <p>In some cases (e.g. List) we happen to tolerate the extern returning null.
-   */
-  static Expression adaptReturnType(Type returnType, SoyType soyReturnType, Expression externCall) {
-    boolean nullish = SoyTypes.isNullish(soyReturnType);
+  /** Adapts the return value of the extern Java implementation to the expected Soy value. */
+  static Expression adaptReturnType(SoyType soyReturnType, Expression externCall) {
+    SoyType effectiveReturnType = soyReturnType.getEffectiveType();
+    SoyType nonNullish = SoyTypes.tryExcludeNullish(effectiveReturnType);
     Type externType = externCall.resultType();
     Type exprType = getRuntimeType(soyReturnType).runtimeType();
 
-    if (BytecodeUtils.isDefinitelyAssignableFrom(BytecodeUtils.FUTURE_TYPE, returnType)) {
+    if (BytecodeUtils.isDefinitelyAssignableFrom(BytecodeUtils.FUTURE_TYPE, externType)) {
       return JbcSrcExternRuntime.CONVERT_OBJECT_TO_SOY_VALUE_PROVIDER.invoke(externCall);
     }
 
-    if (!nullish && externType.equals(BytecodeUtils.BOXED_INTEGER_TYPE)) {
-      return adaptIfNumeric(JbcSrcExternRuntime.UNBOX_INTEGER.invoke(externCall), exprType);
-    } else if (!nullish && externType.equals(BytecodeUtils.BOXED_LONG_TYPE)) {
-      return adaptIfNumeric(JbcSrcExternRuntime.UNBOX_LONG.invoke(externCall), exprType);
-    } else if (!nullish && externType.equals(BytecodeUtils.BOXED_DOUBLE_TYPE)) {
-      return adaptIfNumeric(JbcSrcExternRuntime.UNBOX_DOUBLE.invoke(externCall), exprType);
-    } else if (!nullish && externType.equals(BytecodeUtils.BOXED_FLOAT_TYPE)) {
-      return adaptIfNumeric(JbcSrcExternRuntime.UNBOX_FLOAT.invoke(externCall), exprType);
-    } else if (!nullish && externType.equals(BytecodeUtils.BOXED_BOOLEAN_TYPE)) {
-      return JbcSrcExternRuntime.UNBOX_BOOLEAN.invoke(externCall);
-    } else if (!nullish && externType.equals(BytecodeUtils.BIG_INTEGER_TYPE)) {
-      return JbcSrcExternRuntime.GBIGINT_FOR_VALUE.invoke(externCall);
-    } else if (externType.equals(BytecodeUtils.OBJECT.type())
+    if (externType.equals(BytecodeUtils.OBJECT.type())
         || externType.equals(BytecodeUtils.NUMBER_TYPE)) {
-      checkState(!MapType.ANY_MAP.isAssignableFromStrict(soyReturnType));
+      checkState(!MapType.ANY_MAP.isAssignableFromStrict(nonNullish));
       return JbcSrcExternRuntime.CONVERT_OBJECT_TO_SOY_VALUE.invoke(externCall);
     } else if (BytecodeUtils.isDefinitelyAssignableFrom(BytecodeUtils.MAP_TYPE, externType)) {
       // When Soy sees a map, it defaults to thinking it's a legacy_object_map, which only allow
       // string keys. We know that's not the case here (because the Soy return type of the extern
       // is "map") so mark this as a "map" and not a "legacy_object_map".
-      if (MapType.ANY_MAP.isAssignableFromStrict(soyReturnType)) {
+      if (MapType.ANY_MAP.isAssignableFromStrict(nonNullish)) {
         externCall = JbcSrcExternRuntime.MARK_AS_SOY_MAP.invoke(externCall);
       }
       return JbcSrcExternRuntime.CONVERT_OBJECT_TO_SOY_VALUE.invoke(externCall);
-    } else if (BytecodeUtils.isDefinitelyAssignableFrom(BytecodeUtils.SET_TYPE, externType)) {
-      return JbcSrcExternRuntime.SET_BOX_VALUES.invoke(externCall);
-    } else if (BytecodeUtils.isDefinitelyAssignableFrom(
-        BytecodeUtils.COLLECTION_TYPE, externType)) {
-      return JbcSrcExternRuntime.LIST_BOX_VALUES.invoke(externCall);
     } else if (BytecodeUtils.isDefinitelyAssignableFrom(BytecodeUtils.ITERABLE_TYPE, externType)) {
-      return JbcSrcExternRuntime.ITERABLE_BOX_VALUES.invoke(externCall);
-    } else if (externType.equals(BytecodeUtils.SAFE_URL_TYPE)) {
-      return JbcSrcExternRuntime.CONVERT_SAFE_URL_TO_SOY_VALUE_PROVIDER.invoke(externCall);
-    } else if (externType.equals(BytecodeUtils.SAFE_URL_PROTO_TYPE)) {
-      return JbcSrcExternRuntime.CONVERT_SAFE_URL_PROTO_TO_SOY_VALUE_PROVIDER.invoke(externCall);
-    } else if (externType.equals(BytecodeUtils.TRUSTED_RESOURCE_PROTO_TYPE)) {
-      return JbcSrcExternRuntime.CONVERT_TRUSTED_RESOURCE_URL_PROTO_TO_SOY_VALUE_PROVIDER.invoke(
-          externCall);
-    } else if (externType.equals(BytecodeUtils.SAFE_HTML_TYPE)) {
-      return JbcSrcExternRuntime.CONVERT_SAFE_HTML_TO_SOY_VALUE_PROVIDER.invoke(externCall);
-    } else if (externType.equals(BytecodeUtils.SAFE_HTML_PROTO_TYPE)) {
-      return JbcSrcExternRuntime.CONVERT_SAFE_HTML_PROTO_TO_SOY_VALUE_PROVIDER.invoke(externCall);
-    } else if (externType.equals(BytecodeUtils.TRUSTED_RESOURCE_URL_TYPE)) {
-      return JbcSrcExternRuntime.CONVERT_TRUSTED_RESOURCE_URL_TO_SOY_VALUE_PROVIDER.invoke(
-          externCall);
-    } else if (SoyProtoEnumType.ANY_ENUM.isAssignableFromStrict(soyReturnType)) {
-      return adaptIfNumeric(MethodRefs.PROTOCOL_ENUM_GET_NUMBER.invoke(externCall), exprType);
-    } else if (BytecodeUtils.SOY_VALUE_TYPE.equals(getRuntimeType(soyReturnType).runtimeType())) {
-      // If the Soy return type of the extern is SoyValue, then we need to make sure the value
-      // returned from the implementation is boxed.
-      if (BytecodeUtils.isPrimitive(externCall.resultType())) {
-        // convertObjectToSoyValueProvider requires values to be Java-boxed (i.e. int to Integer) so
-        // do that first if needed.
-        externCall = BytecodeUtils.boxJavaPrimitive(externCall.resultType(), externCall);
+      if (ListType.ANY_LIST.isAssignableFromStrict(nonNullish)) {
+        return (exprType.equals(BytecodeUtils.LIST_TYPE)
+                ? JbcSrcExternRuntime.LIST_BOX_VALUES
+                : JbcSrcExternRuntime.LIST_BOX_VALUES_AS_SOY_VALUE)
+            .invoke(externCall);
+      } else if (SetType.ANY_SET.isAssignableFromStrict(nonNullish)) {
+        return JbcSrcExternRuntime.SET_BOX_VALUES.invoke(externCall);
+      } else {
+        return JbcSrcExternRuntime.ITERABLE_BOX_VALUES.invoke(externCall);
+      }
+    } else if (exprType.equals(BytecodeUtils.SOY_VALUE_TYPE)) {
+      if (SoyTypes.isDefinitelyNonNullish(effectiveReturnType)) {
+        if (externType.equals(BytecodeUtils.BIG_INTEGER_TYPE)) {
+          return JbcSrcExternRuntime.GBIGINT_FOR_VALUE.invoke(externCall);
+        } else if (externType.equals(BytecodeUtils.SAFE_URL_TYPE)) {
+          return JbcSrcExternRuntime.CONVERT_SAFE_URL_TO_SOY_VALUE_PROVIDER.invoke(externCall);
+        } else if (externType.equals(BytecodeUtils.SAFE_URL_PROTO_TYPE)) {
+          return JbcSrcExternRuntime.CONVERT_SAFE_URL_PROTO_TO_SOY_VALUE_PROVIDER.invoke(
+              externCall);
+        } else if (externType.equals(BytecodeUtils.TRUSTED_RESOURCE_PROTO_TYPE)) {
+          return JbcSrcExternRuntime.CONVERT_TRUSTED_RESOURCE_URL_PROTO_TO_SOY_VALUE_PROVIDER
+              .invoke(externCall);
+        } else if (externType.equals(BytecodeUtils.SAFE_HTML_TYPE)) {
+          return JbcSrcExternRuntime.CONVERT_SAFE_HTML_TO_SOY_VALUE_PROVIDER.invoke(externCall);
+        } else if (externType.equals(BytecodeUtils.SAFE_HTML_PROTO_TYPE)) {
+          return JbcSrcExternRuntime.CONVERT_SAFE_HTML_PROTO_TO_SOY_VALUE_PROVIDER.invoke(
+              externCall);
+        } else if (externType.equals(BytecodeUtils.TRUSTED_RESOURCE_URL_TYPE)) {
+          return JbcSrcExternRuntime.CONVERT_TRUSTED_RESOURCE_URL_TO_SOY_VALUE_PROVIDER.invoke(
+              externCall);
+        }
+      }
+      if (BytecodeUtils.isPrimitive(externType)) {
+        // convertObjectToSoyValue requires values to be Java-boxed (i.e. int to Integer) so do
+        // that first if needed.
+        externCall = BytecodeUtils.boxJavaPrimitive(externType, externCall);
       }
       return JbcSrcExternRuntime.CONVERT_OBJECT_TO_SOY_VALUE.invoke(externCall);
+    } else if (externType.equals(BytecodeUtils.BOXED_INTEGER_TYPE)) {
+      return adaptIfNumeric(JbcSrcExternRuntime.UNBOX_INTEGER.invoke(externCall), exprType);
+    } else if (externType.equals(BytecodeUtils.BOXED_LONG_TYPE)) {
+      return adaptIfNumeric(JbcSrcExternRuntime.UNBOX_LONG.invoke(externCall), exprType);
+    } else if (externType.equals(BytecodeUtils.BOXED_DOUBLE_TYPE)) {
+      return adaptIfNumeric(JbcSrcExternRuntime.UNBOX_DOUBLE.invoke(externCall), exprType);
+    } else if (externType.equals(BytecodeUtils.BOXED_FLOAT_TYPE)) {
+      return adaptIfNumeric(JbcSrcExternRuntime.UNBOX_FLOAT.invoke(externCall), exprType);
+    } else if (externType.equals(BytecodeUtils.BOXED_BOOLEAN_TYPE)) {
+      return JbcSrcExternRuntime.UNBOX_BOOLEAN.invoke(externCall);
+    } else if (SoyProtoEnumType.ANY_ENUM.isAssignableFromStrict(effectiveReturnType)) {
+      return adaptIfNumeric(MethodRefs.PROTOCOL_ENUM_GET_NUMBER.invoke(externCall), exprType);
     }
     return adaptIfNumeric(externCall, exprType);
   }

@@ -148,11 +148,9 @@ import com.google.template.soy.types.BoolType;
 import com.google.template.soy.types.FloatType;
 import com.google.template.soy.types.FunctionType;
 import com.google.template.soy.types.ListType;
-import com.google.template.soy.types.MessageType;
 import com.google.template.soy.types.MutableListType;
 import com.google.template.soy.types.MutableMapType;
 import com.google.template.soy.types.SetType;
-import com.google.template.soy.types.SoyProtoEnumType;
 import com.google.template.soy.types.SoyProtoType;
 import com.google.template.soy.types.SoyType;
 import com.google.template.soy.types.SoyTypes;
@@ -2266,11 +2264,7 @@ final class ExpressionCompiler {
         } else {
           MethodRef methodRef = ExternCompiler.getMethodRef(javaImpl);
           externCall = methodRef.invoke(args);
-          externCall =
-              ExternCompiler.adaptReturnType(
-                  getTypeInfoForJavaImpl(javaImpl.returnType().className()).type(),
-                  functionType.getReturnType(),
-                  externCall);
+          externCall = ExternCompiler.adaptReturnType(functionType.getReturnType(), externCall);
           // Allow ExternSourceFunction to return a boxed value.
           if (isDefinitelyAssignableFrom(SOY_VALUE_TYPE, externCall.resultType())) {
             soyReturnType = soyReturnType.box();
@@ -2310,39 +2304,13 @@ final class ExpressionCompiler {
 
     private static Expression adaptExternArg(SoyExpression soyExpression, SoyType type) {
       SoyRuntimeType runtimeType = ExternCompiler.getRuntimeType(type);
-      Type javaType = runtimeType.runtimeType();
-
-      if (javaType.equals(Type.BOOLEAN_TYPE)) {
-        return soyExpression.coerceToBoolean().unboxAsBoolean();
-      } else if (javaType.equals(Type.LONG_TYPE)) {
-        return soyExpression.unboxAsLong();
-      } else if (javaType.equals(BytecodeUtils.STRING_TYPE)) {
-        return soyExpression.unboxAsStringOrJavaNull();
-      } else if (javaType.equals(Type.DOUBLE_TYPE)) {
-        return soyExpression.coerceToDouble().unboxAsDouble();
-      } else if (javaType.getSort() == Type.OBJECT) {
-        SoyType nonNullableType = SoyTypes.excludeNullish(type);
-        if (SoyTypes.isUnknownOrAny(nonNullableType)) {
-          return soyExpression.boxWithSoyNullAsJavaNull();
-        } else if (nonNullableType instanceof SoyProtoType) {
-          return soyExpression.unboxAsMessageOrJavaNull(
-              ProtoUtils.messageRuntimeType(((SoyProtoType) nonNullableType).getDescriptor())
-                  .type());
-        } else if (MessageType.getInstance().isAssignableFromStrict(nonNullableType)) {
-          return soyExpression.unboxAsMessageOrJavaNull(BytecodeUtils.MESSAGE_TYPE);
-        } else if (SoyProtoEnumType.ANY_ENUM.isAssignableFromStrict(type)) {
-          // TODO(b/217186858): support nullable proto enum parameters.
-          return soyExpression.unboxAsLong();
-        } else if (ListType.ANY_LIST.isAssignableFromStrict(nonNullableType)) {
-          return soyExpression.unboxAsListOrJavaNull();
-        } else if (javaType.equals(BytecodeUtils.SOY_VALUE_TYPE)) {
-          return soyExpression.box().checkedCast(javaType);
-        } else {
-          return soyExpression.boxWithSoyNullishAsJavaNull().checkedCast(javaType);
-        }
-      } else {
-        return soyExpression;
+      if (runtimeType.runtimeType().equals(Type.BOOLEAN_TYPE)) {
+        // TODO(b/591005684): This is legacy branch behavior and looks accidental. Other paths for
+        // extern calls don't coerce so passing a ? type to a boolean param will throw if it is not
+        // actually boolean. TGP and remove this in isolation.
+        return soyExpression.coerceToBoolean();
       }
+      return soyExpression.coerceTo(runtimeType);
     }
 
     // Proto initialization calls
