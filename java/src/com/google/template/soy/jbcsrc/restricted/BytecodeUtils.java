@@ -93,6 +93,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Array;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -101,6 +102,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
@@ -162,9 +164,11 @@ public final class BytecodeUtils {
 
   public static final Type LINKED_HASH_MAP_TYPE = Type.getType(LinkedHashMap.class);
   public static final Type IDENTITY_HASH_MAP_TYPE = Type.getType(IdentityHashMap.class);
+  public static final Type COLLECTION_TYPE = Type.getType(Collection.class);
   public static final Type ITERABLE_TYPE = Type.getType(Iterable.class);
   public static final Type SOY_ITERABLE_TYPE = Type.getType(SoyIterable.class);
   public static final Type LIST_TYPE = Type.getType(List.class);
+  public static final Type SET_TYPE = Type.getType(Set.class);
   public static final Type ITERATOR_TYPE = Type.getType(Iterator.class);
   public static final Type IMMUTABLE_LIST_TYPE = Type.getType(ImmutableList.class);
   public static final Type IMMUTABLE_SET_MULTIMAP_TYPE = Type.getType(ImmutableSetMultimap.class);

@@ -25,7 +25,6 @@ import static java.util.stream.Collectors.toCollection;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
-import com.google.common.collect.Sets;
 import com.google.common.html.types.SafeHtml;
 import com.google.common.html.types.SafeHtmlProto;
 import com.google.common.html.types.SafeScript;
@@ -64,9 +63,6 @@ import com.google.template.soy.plugin.java.restricted.JavaValueFactory;
 import com.google.template.soy.plugin.java.restricted.MethodSignature;
 import com.google.template.soy.plugin.java.restricted.SoyJavaSourceFunction;
 import com.google.template.soy.types.FunctionType;
-import com.google.template.soy.types.ListType;
-import com.google.template.soy.types.MapType;
-import com.google.template.soy.types.SetType;
 import com.google.template.soy.types.SoyProtoEnumType;
 import com.google.template.soy.types.SoyType;
 import com.google.template.soy.types.SoyType.Kind;
@@ -79,7 +75,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
@@ -251,28 +246,17 @@ class TofuValueFactory extends JavaValueFactory {
 
   private TofuJavaValue wrapInTofuValue(
       Method method, Object object, @Nullable SoyType returnType) {
-    if (produceRawTofuValues && object != null) {
+    if (produceRawTofuValues) {
       return TofuJavaValue.forRaw(object);
     }
     if (object instanceof SoyValue) {
       return TofuJavaValue.forSoyValue((SoyValue) object, fnSourceLocation);
     }
-    if (returnType != null && object != null) {
-      SoyType nonNullish = SoyTypes.tryExcludeNullish(returnType.getEffectiveType());
-      if (MapType.ANY_MAP.isAssignableFromStrict(nonNullish) && object instanceof Map<?, ?> map) {
-        // When Soy sees a map, it defaults to thinking it's a legacy_object_map, which only allow
-        // string keys. We know that's not the case here (because the Soy return type of the extern
-        // is "map") so mark this as a "map" and not a "legacy_object_map".
-        object = SoyValueConverter.markAsSoyMap(map);
-      } else if (ListType.ANY_LIST.isAssignableFromStrict(nonNullish)
-          && object instanceof Iterable<?> iterable
-          && !(object instanceof List)) {
-        object = Lists.newArrayList(iterable);
-      } else if (SetType.ANY_SET.isAssignableFromStrict(nonNullish)
-          && object instanceof Iterable<?> iterable
-          && !(object instanceof Set)) {
-        object = Sets.newLinkedHashSet(iterable);
-      }
+    if (returnType != null && returnType.getKind() == SoyType.Kind.MAP && object instanceof Map) {
+      // When Soy sees a map, it defaults to thinking it's a legacy_object_map, which only allow
+      // string keys. We know that's not the case here (because the Soy return type of the extern
+      // is "map") so mark this as a "map" and not a "legacy_object_map".
+      object = SoyValueConverter.markAsSoyMap((Map) object);
     }
     try {
       return TofuJavaValue.forSoyValue(
@@ -412,27 +396,21 @@ class TofuValueFactory extends JavaValueFactory {
           return value.asJavaList();
         }
       } else if (Map.class.isAssignableFrom(type) && isExternApi) {
-        SoyType nonNullishSoyType =
-            soyType != null ? SoyTypes.tryExcludeNullish(soyType.getEffectiveType()) : null;
-        if ((nonNullishSoyType != null && nonNullishSoyType.getKind() == Kind.RECORD)
-            || !(value instanceof SoyMap soyMap)) {
+        if (soyType.getKind() == Kind.RECORD || !(value instanceof SoyMap)) {
           if (ImmutableMap.class.isAssignableFrom(type)) {
             return SharedExternRuntime.recordToImmutableMap(value);
           } else {
             return SharedExternRuntime.recordToMap(value);
           }
         }
-        boolean isKnownMap =
-            nonNullishSoyType != null && MapType.ANY_MAP.isAssignableFromStrict(nonNullishSoyType);
-        SoyType mapKeysType =
-            isKnownMap ? getMapKeysType(nonNullishSoyType) : UnknownType.getInstance();
-        SoyType mapValuesType =
-            isKnownMap ? getMapValuesType(nonNullishSoyType) : UnknownType.getInstance();
-        return soyMap.entrySet().stream()
-            .collect(
-                toImmutableMap(
-                    e -> adaptCollectionValueToJava(e.getKey(), mapKeysType),
-                    e -> adaptCollectionValueToJava(e.getValue(), mapValuesType)));
+        SoyType mapKeysType = getMapKeysType(soyType);
+        SoyType mapValuesType = getMapValuesType(soyType);
+        return ((SoyMap) value)
+            .entrySet().stream()
+                .collect(
+                    toImmutableMap(
+                        e -> adaptCollectionValueToJava(e.getKey(), mapKeysType),
+                        e -> adaptCollectionValueToJava(e.getValue(), mapValuesType)));
       } else if (type.isEnum() && ProtocolMessageEnum.class.isAssignableFrom(type)) {
         try {
           return type.getDeclaredMethod("forNumber", int.class).invoke(null, value.integerValue());

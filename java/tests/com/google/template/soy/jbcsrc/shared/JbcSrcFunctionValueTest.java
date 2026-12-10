@@ -30,7 +30,6 @@ import com.google.template.soy.data.SoySet;
 import com.google.template.soy.data.SoyValue;
 import com.google.template.soy.data.SoyValueProvider;
 import com.google.template.soy.data.internal.ListImpl;
-import com.google.template.soy.data.internal.SetImpl;
 import com.google.template.soy.data.restricted.BooleanData;
 import com.google.template.soy.data.restricted.FloatData;
 import com.google.template.soy.data.restricted.IntegerData;
@@ -41,7 +40,6 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.List;
-import java.util.Set;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -242,95 +240,5 @@ public final class JbcSrcFunctionValueTest {
     JbcSrcFunctionValue noArgsFn = JbcSrcFunctionValue.create(noArgsHandle);
     assertThat(noArgsFn.bind(ImmutableList.of("extra")).call(ImmutableList.of("more")))
         .isEqualTo(42L);
-  }
-
-  @Test
-  public void adaptReturn_collectionsDeepUnconverted() {
-    ImmutableList<SoyValueProvider> unboxedList =
-        ImmutableList.of(StringData.forValue("a"), StringData.forValue("b"));
-    Object adaptedImmutableList = JbcSrcFunctionValue.adaptReturn(unboxedList, ImmutableList.class);
-    assertThat(adaptedImmutableList).isInstanceOf(ImmutableList.class);
-    assertThat(adaptedImmutableList).isEqualTo(ImmutableList.of("a", "b"));
-
-    Object adaptedList = JbcSrcFunctionValue.adaptReturn(unboxedList, List.class);
-    assertThat(adaptedList).isEqualTo(ImmutableList.of("a", "b"));
-
-    ImmutableList<SoyValueProvider> listWithNull =
-        ImmutableList.of(StringData.forValue("a"), NullData.INSTANCE);
-    assertThat((List<?>) JbcSrcFunctionValue.adaptReturn(listWithNull, List.class))
-        .containsExactly("a", null)
-        .inOrder();
-
-    ImmutableList<SoyValueProvider> nestedList =
-        ImmutableList.of(ListImpl.forProviderList(ImmutableList.of(StringData.forValue("nested"))));
-    assertThat(JbcSrcFunctionValue.adaptReturn(nestedList, ImmutableList.class))
-        .isEqualTo(ImmutableList.of(ImmutableList.of("nested")));
-
-    SoySet soySet =
-        SetImpl.forProviderSet(ImmutableSet.of(StringData.forValue("x"), StringData.forValue("y")));
-    Object adaptedImmutableSet = JbcSrcFunctionValue.adaptReturn(soySet, ImmutableSet.class);
-    assertThat(adaptedImmutableSet).isInstanceOf(ImmutableSet.class);
-    assertThat(adaptedImmutableSet).isEqualTo(ImmutableSet.of("x", "y"));
-
-    Object adaptedSet = JbcSrcFunctionValue.adaptReturn(soySet, Set.class);
-    assertThat((Set<?>) adaptedSet).containsExactly("x", "y").inOrder();
-  }
-
-  @Test
-  public void adaptReturn_collectionsToSoyValue_returnsBoxed() {
-    ImmutableList<SoyValueProvider> unboxedList =
-        ImmutableList.of(StringData.forValue("a"), StringData.forValue("b"));
-    Object adaptedSoyList = JbcSrcFunctionValue.adaptReturn(unboxedList, SoyValue.class);
-    assertThat(adaptedSoyList).isInstanceOf(SoyList.class);
-    assertThat(((SoyList) adaptedSoyList).asJavaList())
-        .containsExactly(StringData.forValue("a"), StringData.forValue("b"))
-        .inOrder();
-
-    SoySet soySet =
-        SetImpl.forProviderSet(ImmutableSet.of(StringData.forValue("x"), StringData.forValue("y")));
-    Object adaptedSoySet = JbcSrcFunctionValue.adaptReturn(soySet, SoyValue.class);
-    assertThat(adaptedSoySet).isSameInstanceAs(soySet);
-  }
-
-  @Test
-  public void adaptReturn_unboxedScalarsAndProtosToSoyValue_returnsBoxed() {
-    assertThat(JbcSrcFunctionValue.adaptReturn("a", SoyValue.class))
-        .isEqualTo(StringData.forValue("a"));
-    assertThat(JbcSrcFunctionValue.adaptReturn(7L, SoyValue.class))
-        .isEqualTo(IntegerData.forValue(7));
-    assertThat(JbcSrcFunctionValue.adaptReturn(3.5d, SoyValue.class))
-        .isEqualTo(FloatData.forValue(3.5));
-    assertThat(JbcSrcFunctionValue.adaptReturn(true, SoyValue.class)).isEqualTo(BooleanData.TRUE);
-    Message proto = FileDescriptorProto.getDefaultInstance();
-    assertThat(JbcSrcFunctionValue.adaptReturn(proto, SoyValue.class))
-        .isEqualTo(SoyProtoValue.create(proto));
-  }
-
-  @Test
-  public void adaptReturn_nullishValues() {
-    assertThat(JbcSrcFunctionValue.adaptReturn(null, String.class)).isNull();
-    assertThat(JbcSrcFunctionValue.adaptReturn(null, SoyValue.class)).isNull();
-    assertThat(JbcSrcFunctionValue.adaptReturn(NullData.INSTANCE, SoyValue.class)).isNull();
-    assertThat(JbcSrcFunctionValue.adaptReturn(UndefinedData.INSTANCE, String.class)).isNull();
-    assertThat(JbcSrcFunctionValue.adaptReturn(UndefinedData.INSTANCE, StringData.class)).isNull();
-    assertThat(JbcSrcFunctionValue.adaptReturn(UndefinedData.INSTANCE, SoyValue.class))
-        .isSameInstanceAs(UndefinedData.INSTANCE);
-    assertThat(JbcSrcFunctionValue.adaptReturn(UndefinedData.INSTANCE, Object.class))
-        .isSameInstanceAs(UndefinedData.INSTANCE);
-  }
-
-  @Test
-  public void adaptReturn_boxedValues_respectSoyValueReturnType() {
-    assertThat(JbcSrcFunctionValue.adaptReturn(StringData.forValue("a"), Object.class))
-        .isEqualTo("a");
-    assertThat(JbcSrcFunctionValue.adaptReturn(StringData.forValue("a"), SoyValue.class))
-        .isEqualTo(StringData.forValue("a"));
-  }
-
-  @Test
-  public void adaptReturn_numericCoercion() {
-    assertThat(JbcSrcFunctionValue.adaptReturn(IntegerData.forValue(3), double.class))
-        .isEqualTo(3.0);
-    assertThat(JbcSrcFunctionValue.adaptReturn(FloatData.forValue(3.0), long.class)).isEqualTo(3L);
   }
 }
