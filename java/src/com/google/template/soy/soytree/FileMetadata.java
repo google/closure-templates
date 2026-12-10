@@ -47,6 +47,15 @@ public interface FileMetadata extends PartialFileMetadata {
 
     FunctionType getSignature();
 
+    /**
+     * Returns the serialized signature proto from header metadata when this extern was loaded from
+     * a dependency header, or {@code null} for AST-backed externs.
+     */
+    @Nullable
+    default FunctionTypeP getSignatureProto() {
+      return null;
+    }
+
     @Nullable
     JavaImpl getJavaImpl();
 

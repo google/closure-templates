@@ -1610,4 +1610,70 @@ public class BytecodeCompilerTest {
             "{template foo}{X},{Y},{for $i in Z}{$i}{/for}{/template}")
         .rendersAs("5,5,12");
   }
+
+  @Test
+  public void testExternCallAndFunctionPointerWithoutIndirectTypeHeader() {
+    // 1. Transitive type file (intentionally omitted from caller's dependency headers).
+    SoyFileSetParser transitiveParser =
+        createParserForFileContents(
+            ImmutableMap.of(
+                "transitive.soy",
+                Joiner.on("\n")
+                    .join("{namespace transitive}", "{export type Alias = [a: string] /}")));
+    ParseResult transitiveResult = transitiveParser.parse();
+    CompilationUnitAndKind transitiveDep =
+        CompilationUnitAndKind.create(
+            SoyFileKind.DEP,
+            TemplateMetadataSerializer.compilationUnitFromFileSet(
+                transitiveResult.fileSet(), transitiveResult.registry()));
+
+    // 2. Extern library referencing `Alias | undefined` in its exported extern signature.
+    SoyFileSetParser externsParser =
+        createParserForFileContentsWithDependencies(
+            ImmutableMap.of(
+                "loader1.soy",
+                Joiner.on("\n")
+                    .join(
+                        "{namespace loader1}",
+                        "import {Alias} from 'transitive.soy';",
+                        "{export extern describe: (x: Alias | undefined) => string}",
+                        "  {autoimpl}",
+                        "    {return $x ? $x.a : 'none' /}",
+                        "  {/autoimpl}",
+                        "{/extern}")),
+            ImmutableList.of(transitiveDep));
+    ParseResult externsResult = externsParser.parse();
+    CompilingClassLoader externsLoader = createCompilingClassLoader(externsParser, externsResult);
+    CompilationUnitAndKind externsDep =
+        CompilationUnitAndKind.create(
+            SoyFileKind.DEP,
+            TemplateMetadataSerializer.compilationUnitFromFileSet(
+                externsResult.fileSet(), externsResult.registry()));
+
+    // 3. Caller compiled WITHOUT `transitiveDep`: both direct cross-unit calls and function
+    // pointers must still resolve the exact extern wrapper method name.
+    SoyFileSetParser callerParser =
+        createParserForFileContentsWithDependencies(
+            ImmutableMap.of(
+                "loader2.soy",
+                Joiner.on("\n")
+                    .join(
+                        "{namespace loader2}",
+                        "import {describe} from 'loader1.soy';",
+                        "{template main}",
+                        "  {let $fn: describe /}",
+                        "  {describe(undefined)}|{$fn(undefined)}",
+                        "  |{describe(record(a: 'ok'))}|{$fn(record(a: 'ok'))}",
+                        "{/template}")),
+            ImmutableList.of(externsDep));
+    ParseResult callerResult = callerParser.parse();
+    CompilingClassLoader callerLoader = createCompilingClassLoader(callerParser, callerResult);
+
+    SoySauce sauce =
+        new SoySauceBuilder()
+            .withClassLoader(new DelegatingClassLoader(externsLoader, callerLoader))
+            .build();
+    assertThat(sauce.renderTemplate("loader2.main").renderHtml().get().toString())
+        .isEqualTo("none|none|ok|ok");
+  }
 }

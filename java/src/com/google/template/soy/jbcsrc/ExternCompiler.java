@@ -120,13 +120,7 @@ public final class ExternCompiler {
               JbcSrcExternRuntime.NO_EXTERN_JAVA_IMPL.invoke(
                   constant(var.name() + "@" + var.getSourceFilePath())))
           .writeMethod(
-              methodAccess(),
-              buildMemberMethod(
-                  extern.getIdentifier().identifier(),
-                  extern.getType(),
-                  requiresRenderContext,
-                  extern.isJavaImplAsync()),
-              writer);
+              methodAccess(), buildMemberMethod(externMetadata, requiresRenderContext), writer);
       return;
     }
 
@@ -134,12 +128,7 @@ public final class ExternCompiler {
     // TODO(b/408029720): Do not code gen if private and not auto java. Private externs from
     //    function pointers are still invoked via the dynamic path.
     requiresRenderContext = ExpressionCompiler.requiresRenderContext(externMetadata);
-    Method memberMethod =
-        buildMemberMethod(
-            extern.getIdentifier().identifier(),
-            extern.getType(),
-            requiresRenderContext,
-            extern.isJavaImplAsync());
+    Method memberMethod = buildMemberMethod(externMetadata, requiresRenderContext);
     int declaredMethodArgs = extern.getType().getParameters().size();
 
     int paramNamesOffset = 0;
@@ -330,8 +319,8 @@ public final class ExternCompiler {
     return runtimeType;
   }
 
-  static Method buildMemberMethod(
-      String symbol, FunctionType type, boolean requiresRenderContext, boolean async) {
+  static Method buildMemberMethod(Extern extern, boolean requiresRenderContext) {
+    FunctionType type = extern.getSignature();
     Type[] args =
         Streams.concat(
                 requiresRenderContext
@@ -340,10 +329,10 @@ public final class ExternCompiler {
                 type.getParameters().stream().map(p -> getRuntimeType(p.getType()).runtimeType()))
             .toArray(Type[]::new);
     Type returnType =
-        async
+        extern.isJavaAsync()
             ? BytecodeUtils.SOY_VALUE_PROVIDER_TYPE
             : getRuntimeType(type.getReturnType()).runtimeType();
-    return new Method(symbol, returnType, args);
+    return new Method(ExternMethodNames.forExtern(extern), returnType, args);
   }
 
   static TypeInfo getTypeInfoForJavaImpl(String s) {
