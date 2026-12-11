@@ -2253,6 +2253,106 @@ public final class ContextualAutoescaperTest {
             "  {@param untrusted: html}\n",
             "{$untrusted}\n",
             "{/template}"));
+
+    // Private templates passed as a non-static template literal must not trust sanitized params.
+    assertContextualRewriting(
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "{let $ref : sub /}",
+            "{call $ref}{param trusted kind=\"html\"}foo{/param}{/call}",
+            "{call sub}{param trusted kind=\"html\"}foo{/param}{/call}\n",
+            "{/template}\n\n",
+            "{template sub visibility=\"private\"}\n",
+            "  {@param trusted: html}\n",
+            "{$trusted |escapeHtml}\n",
+            "{/template}"),
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "{let $ref: sub /}",
+            "{call $ref}{param trusted kind=\"html\"}foo{/param}{/call}",
+            "{call sub}{param trusted kind=\"html\"}foo{/param}{/call}\n",
+            "{/template}\n\n",
+            "{template sub visibility=\"private\"}\n",
+            "  {@param trusted: html}\n",
+            "{$trusted}\n",
+            "{/template}"));
+
+    // Multiple static calls to a private template must all pass trusted content.
+    assertContextualRewriting(
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param untrusted: html}\n",
+            "{call sub}{param trusted kind=\"html\"}foo{/param}{/call}",
+            "{call sub}{param trusted: $untrusted /}{/call}\n",
+            "{/template}\n\n",
+            "{template sub visibility=\"private\"}\n",
+            "  {@param trusted: html}\n",
+            "{$trusted |escapeHtml}\n",
+            "{/template}"),
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param untrusted: html}\n",
+            "{call sub}{param trusted kind=\"html\"}foo{/param}{/call}",
+            "{call sub}{param trusted: $untrusted /}{/call}\n",
+            "{/template}\n\n",
+            "{template sub visibility=\"private\"}\n",
+            "  {@param trusted: html}\n",
+            "{$trusted}\n",
+            "{/template}"));
+
+    // Verify per-file cache invalidates across multiple files in the same compilation.
+    SoyFileSetNode multiFileTree =
+        SoyFileSetParserBuilder.forFileContents(
+                join(
+                    "{namespace ns1}\n\n",
+                    "{template main1}\n",
+                    "{call sub}{param trusted kind=\"html\"}foo{/param}{/call}\n",
+                    "{/template}\n\n",
+                    "{template sub visibility=\"private\"}\n",
+                    "  {@param trusted: html}\n",
+                    "{$trusted}\n",
+                    "{/template}"),
+                join(
+                    "{namespace ns2}\n\n",
+                    "{template main2}\n",
+                    "  {@param untrusted: html}\n",
+                    "{call sub}{param untrusted: $untrusted /}{/call}\n",
+                    "{/template}\n\n",
+                    "{template sub visibility=\"private\"}\n",
+                    "  {@param untrusted: html}\n",
+                    "{$untrusted}\n",
+                    "{/template}"))
+            .addPrintDirectives(SOY_PRINT_DIRECTIVES)
+            .runAutoescaper(true)
+            .parse()
+            .fileSet();
+    assertThat(multiFileTree.getChild(0).toSourceString().trim())
+        .isEqualTo(
+            join(
+                "{namespace ns1}\n\n",
+                "{template main1}\n",
+                "{call sub}{param trusted kind=\"html\"}foo{/param}{/call}\n",
+                "{/template}\n\n",
+                "{template sub visibility=\"private\"}\n",
+                "  {@param trusted: html}\n",
+                "{$trusted}\n",
+                "{/template}"));
+    assertThat(multiFileTree.getChild(1).toSourceString().trim())
+        .isEqualTo(
+            join(
+                "{namespace ns2}\n\n",
+                "{template main2}\n",
+                "  {@param untrusted: html}\n",
+                "{call sub}{param untrusted: $untrusted /}{/call}\n",
+                "{/template}\n\n",
+                "{template sub visibility=\"private\"}\n",
+                "  {@param untrusted: html}\n",
+                "{$untrusted |escapeHtml}\n",
+                "{/template}"));
   }
 
   @Test

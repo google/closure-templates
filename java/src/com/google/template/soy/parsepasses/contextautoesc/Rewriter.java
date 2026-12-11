@@ -19,7 +19,9 @@ package com.google.template.soy.parsepasses.contextautoesc;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.template.soy.base.internal.IdGenerator;
 import com.google.template.soy.base.internal.Identifier;
@@ -45,6 +47,7 @@ import com.google.template.soy.soytree.MsgFallbackGroupNode;
 import com.google.template.soy.soytree.PrintDirectiveNode;
 import com.google.template.soy.soytree.PrintNode;
 import com.google.template.soy.soytree.RawTextNode;
+import com.google.template.soy.soytree.SoyFileNode;
 import com.google.template.soy.soytree.SoyNode;
 import com.google.template.soy.soytree.SoyNode.ExprHolderNode;
 import com.google.template.soy.soytree.SoyNode.ParentSoyNode;
@@ -68,7 +71,6 @@ final class Rewriter {
   private final IdGenerator idGen;
 
   private final ImmutableMap<String, ? extends SoyPrintDirective> printDirectives;
-  private final RewriterVisitor mutator = new RewriterVisitor();
 
   Rewriter(
       Inferences inferences,
@@ -84,11 +86,57 @@ final class Rewriter {
 
   /** */
   public void rewrite(SoyNode node) {
-    mutator.exec(node);
+    new RewriterVisitor().exec(node);
+  }
+
+  /** Per-file index of template references and static calls for trusted parameter analysis. */
+  private static final class FileCallIndex {
+    final ImmutableSet<String> nonStaticTemplateLiterals;
+    final ImmutableListMultimap<String, CallBasicNode> staticCallsByCallee;
+
+    private FileCallIndex(
+        ImmutableSet<String> nonStaticTemplateLiterals,
+        ImmutableListMultimap<String, CallBasicNode> staticCallsByCallee) {
+      this.nonStaticTemplateLiterals = nonStaticTemplateLiterals;
+      this.staticCallsByCallee = staticCallsByCallee;
+    }
+
+    static FileCallIndex build(SoyFileNode file) {
+      ImmutableSet.Builder<String> nonStaticLiterals = ImmutableSet.builder();
+      ImmutableListMultimap.Builder<String, CallBasicNode> staticCalls =
+          ImmutableListMultimap.builder();
+      SoyTreeUtils.allNodes(file)
+          .forEach(node -> {
+            if (node instanceof TemplateLiteralNode literal && !literal.isStaticCall()) {
+              nonStaticLiterals.add(literal.getResolvedName());
+            } else if (node instanceof CallBasicNode call && call.isStaticCall()) {
+              staticCalls.put(call.getCalleeName(), call);
+            }
+          });
+      return new FileCallIndex(nonStaticLiterals.build(), staticCalls.build());
+    }
   }
 
   /** A visitor that applies the changes in Inferences to a Soy tree. */
   private final class RewriterVisitor extends AbstractSoyNodeVisitor<Void> {
+
+    @Nullable private FileCallIndex fileCallIndex;
+
+    private FileCallIndex getFileCallIndex(SoyFileNode file) {
+      if (fileCallIndex == null) {
+        fileCallIndex = FileCallIndex.build(file);
+      }
+      return fileCallIndex;
+    }
+
+    @Override
+    protected void visitSoyFileNode(SoyFileNode node) {
+      try {
+        visitChildren(node);
+      } finally {
+        fileCallIndex = null;
+      }
+    }
 
     /** Add any escaping directives. */
     @Override
@@ -191,31 +239,24 @@ final class Rewriter {
       if (param.isInjected()) {
         return null; // can't validate injected parameters
       }
-      SoyType paramType = param.type().getEffectiveType();
-      if (!(paramType instanceof SanitizedType)) {
-        return null; // only care about sanitized types
-      }
-      if (SoyTreeUtils.allNodesOfType(template.getParent(), TemplateLiteralNode.class)
-          .anyMatch(
-              (templateLiteral) ->
-                  !templateLiteral.isStaticCall()
-                      && templateLiteral.getResolvedName().equals(template.getTemplateName()))) {
-        // If a template is passed around into other templates, we cannot be sure of the trusted
-        // content kind.
-        return null;
-      }
-      SanitizedContentKind expectedKind = ((SanitizedType) paramType).getContentKind();
-
       // if it is private we know that all callers are in this file.  Find them and check
       // if they are all passing the parameter with a consistent kind
       if (template.getVisibility() != Visibility.PRIVATE) {
         return null; // can only find all callers for private templates
       }
-      for (CallBasicNode callNode :
-          SoyTreeUtils.getAllNodesOfType(template.getParent(), CallBasicNode.class)) {
-        if (callNode.isStaticCall()
-            && callNode.getCalleeName().equals(template.getTemplateName())
-            && !doesCallPassCompatibleContentForParameter(callNode, expectedKind, param.name())) {
+      SoyType paramType = param.type().getEffectiveType();
+      if (!(paramType instanceof SanitizedType)) {
+        return null; // only care about sanitized types
+      }
+      FileCallIndex callIndex = getFileCallIndex(template.getParent());
+      if (callIndex.nonStaticTemplateLiterals.contains(template.getTemplateName())) {
+        // If a template is passed around into other templates, we cannot be sure of the trusted
+        // content kind.
+        return null;
+      }
+      SanitizedContentKind expectedKind = ((SanitizedType) paramType).getContentKind();
+      for (CallBasicNode callNode : callIndex.staticCallsByCallee.get(template.getTemplateName())) {
+        if (!doesCallPassCompatibleContentForParameter(callNode, expectedKind, param.name())) {
           return null;
         }
       }
