@@ -654,8 +654,7 @@ public final class Sanitizers {
     if (EscapingConventions.FilterNormalizeUri.INSTANCE.getValueFilter().matcher(value).find()) {
       return EscapingConventions.FilterNormalizeUri.INSTANCE.escape(value);
     }
-    logger.atWarning().withStackTrace(MEDIUM).log(
-        "|filterNormalizeUri received bad value '%s'", value);
+    logger.atWarning().withStackTrace(MEDIUM).log("|filterNormalizeUri received bad value");
     return EscapingConventions.FilterNormalizeUri.INSTANCE.getInnocuousOutput();
   }
 
@@ -687,8 +686,7 @@ public final class Sanitizers {
         .find()) {
       return EscapingConventions.FilterNormalizeMediaUri.INSTANCE.escape(value);
     }
-    logger.atWarning().withStackTrace(MEDIUM).log(
-        "|filterNormalizeMediaUri received bad value '%s'", value);
+    logger.atWarning().withStackTrace(MEDIUM).log("|filterNormalizeMediaUri received bad value");
     return EscapingConventions.FilterNormalizeMediaUri.INSTANCE.getInnocuousOutput();
   }
 
@@ -720,8 +718,7 @@ public final class Sanitizers {
   /** For string inputs this function just returns the input string itself. */
   @Nonnull
   public static String filterTrustedResourceUri(String value) {
-    logger.atWarning().withStackTrace(MEDIUM).log(
-        "|filterTrustedResourceUri received bad value '%s'", value);
+    logger.atWarning().withStackTrace(MEDIUM).log("|filterTrustedResourceUri received bad value");
     return "about:invalid#" + EscapingConventions.INNOCUOUS_OUTPUT;
   }
 
@@ -751,9 +748,8 @@ public final class Sanitizers {
       if (matchPrefixIgnoreCasePastEnd("</script", value, start)
           || matchPrefixIgnoreCasePastEnd("<!--", value, start)) {
         logger.atWarning().withStackTrace(MEDIUM).log(
-            "|filterHtmlScriptPhrasingData received bad value '%s'. Cannot contain a script"
-                + " tag, and html comment, or end with a prefix of either",
-            value);
+            "|filterHtmlScriptPhrasingData received bad value. Cannot contain a script tag, an"
+                + " html comment, or end with a prefix of either");
         return EscapingConventions.INNOCUOUS_OUTPUT;
       }
       start++;
@@ -793,8 +789,7 @@ public final class Sanitizers {
       // NOTE: No need to escape.
       return UnsafeSanitizedContentOrdainer.ordainAsSafe(value, ContentKind.URI);
     }
-    logger.atWarning().withStackTrace(MEDIUM).log(
-        "|filterImageDataUri received bad value '%s'", value);
+    logger.atWarning().withStackTrace(MEDIUM).log("|filterImageDataUri received bad value");
     return UnsafeSanitizedContentOrdainer.ordainAsSafe(
         EscapingConventions.FilterImageDataUri.INSTANCE.getInnocuousOutput(),
         SanitizedContent.ContentKind.URI);
@@ -814,7 +809,7 @@ public final class Sanitizers {
       // NOTE: No need to escape. Escaping for other contexts (e.g. HTML) happen after this.
       return UnsafeSanitizedContentOrdainer.ordainAsSafe(value, ContentKind.URI);
     }
-    logger.atWarning().withStackTrace(MEDIUM).log("|filterSipUri received bad value '%s'", value);
+    logger.atWarning().withStackTrace(MEDIUM).log("|filterSipUri received bad value");
     return UnsafeSanitizedContentOrdainer.ordainAsSafe(
         EscapingConventions.FilterSipUri.INSTANCE.getInnocuousOutput(),
         SanitizedContent.ContentKind.URI);
@@ -834,7 +829,7 @@ public final class Sanitizers {
       // NOTE: No need to escape. Escaping for other contexts (e.g. HTML) happen after this.
       return UnsafeSanitizedContentOrdainer.ordainAsSafe(value, ContentKind.URI);
     }
-    logger.atWarning().withStackTrace(MEDIUM).log("|filterSmsUri received bad value '%s'", value);
+    logger.atWarning().withStackTrace(MEDIUM).log("|filterSmsUri received bad value");
     return UnsafeSanitizedContentOrdainer.ordainAsSafe(
         EscapingConventions.FilterSmsUri.INSTANCE.getInnocuousOutput(),
         SanitizedContent.ContentKind.URI);
@@ -854,7 +849,7 @@ public final class Sanitizers {
       // NOTE: No need to escape. Escaping for other contexts (e.g. HTML) happen after this.
       return UnsafeSanitizedContentOrdainer.ordainAsSafe(value, ContentKind.URI);
     }
-    logger.atWarning().withStackTrace(MEDIUM).log("|filterTelUri received bad value '%s'", value);
+    logger.atWarning().withStackTrace(MEDIUM).log("|filterTelUri received bad value");
     return UnsafeSanitizedContentOrdainer.ordainAsSafe(
         EscapingConventions.FilterTelUri.INSTANCE.getInnocuousOutput(),
         SanitizedContent.ContentKind.URI);
@@ -881,8 +876,7 @@ public final class Sanitizers {
     if (EscapingConventions.FilterHtmlAttributes.INSTANCE.getValueFilter().matcher(value).find()) {
       return value;
     }
-    logger.atWarning().withStackTrace(MEDIUM).log(
-        "|filterHtmlAttributes received bad value '%s'", value);
+    logger.atWarning().withStackTrace(MEDIUM).log("|filterHtmlAttributes received bad value");
     return EscapingConventions.FilterHtmlAttributes.INSTANCE.getInnocuousOutput();
   }
 
@@ -991,8 +985,7 @@ public final class Sanitizers {
     if (EscapingConventions.FilterHtmlElementName.INSTANCE.getValueFilter().matcher(value).find()) {
       return value;
     }
-    logger.atWarning().withStackTrace(MEDIUM).log(
-        "|filterHtmlElementName received bad value '%s'", value);
+    logger.atWarning().withStackTrace(MEDIUM).log("|filterHtmlElementName received bad value");
     return EscapingConventions.FilterHtmlElementName.INSTANCE.getInnocuousOutput();
   }
 
@@ -1008,8 +1001,7 @@ public final class Sanitizers {
     if (EscapingConventions.FilterCspNonceValue.INSTANCE.getValueFilter().matcher(value).find()) {
       return value;
     }
-    logger.atWarning().withStackTrace(MEDIUM).log(
-        "|filterCspNonceValue received bad value '%s'", value);
+    logger.atWarning().withStackTrace(MEDIUM).log("|filterCspNonceValue received bad value");
     return EscapingConventions.FilterCspNonceValue.INSTANCE.getInnocuousOutput();
   }
 

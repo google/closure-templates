@@ -32,8 +32,12 @@ import com.google.template.soy.data.restricted.IntegerData;
 import com.google.template.soy.data.restricted.NullData;
 import com.google.template.soy.data.restricted.StringData;
 import com.google.template.soy.shared.internal.TagWhitelist.OptionalSafeTag;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.logging.Handler;
 import java.util.logging.Level;
+import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -860,5 +864,57 @@ public class SanitizersTest {
     // near miss
     assertThat(Sanitizers.filterHtmlScriptPhrasingData("< < <!- -")).isEqualTo("< < <!- -");
     assertThat(Sanitizers.filterHtmlScriptPhrasingData("< < <scrip- -")).isEqualTo("< < <scrip- -");
+  }
+
+  @Test
+  public void testBadValueLogsDoNotIncludeInputValue() {
+    Logger sanitizersLogger = Logger.getLogger(Sanitizers.class.getName());
+    Level previousLevel = sanitizersLogger.getLevel();
+    List<String> loggedMessages = new ArrayList<>();
+    Handler handler =
+        new Handler() {
+          @Override
+          public void publish(LogRecord record) {
+            if (record.getLevel().intValue() >= Level.WARNING.intValue()) {
+              loggedMessages.add(record.getMessage());
+            }
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    sanitizersLogger.setLevel(Level.WARNING);
+    sanitizersLogger.addHandler(handler);
+    String secret = "sensitive_user_token";
+    try {
+      assertThat(Sanitizers.filterNormalizeUri("javascript:" + secret)).doesNotContain(secret);
+      assertThat(Sanitizers.filterNormalizeMediaUri("javascript:" + secret)).doesNotContain(secret);
+      assertThat(Sanitizers.filterTrustedResourceUri("https://example.com/" + secret))
+          .doesNotContain(secret);
+      assertThat(Sanitizers.filterHtmlScriptPhrasingData("</script>" + secret))
+          .doesNotContain(secret);
+      assertThat(Sanitizers.filterImageDataUri("https://example.com/" + secret).getContent())
+          .doesNotContain(secret);
+      assertThat(Sanitizers.filterSipUri("https://example.com/" + secret).getContent())
+          .doesNotContain(secret);
+      assertThat(Sanitizers.filterSmsUri("https://example.com/" + secret).getContent())
+          .doesNotContain(secret);
+      assertThat(Sanitizers.filterTelUri("https://example.com/" + secret).getContent())
+          .doesNotContain(secret);
+      assertThat(Sanitizers.filterHtmlAttributes("<" + secret + ">")).doesNotContain(secret);
+      assertThat(Sanitizers.filterHtmlElementName("<" + secret + ">")).doesNotContain(secret);
+      assertThat(Sanitizers.filterCspNonceValue("<" + secret + ">")).doesNotContain(secret);
+    } finally {
+      sanitizersLogger.removeHandler(handler);
+      sanitizersLogger.setLevel(previousLevel);
+    }
+
+    assertThat(loggedMessages).hasSize(11);
+    for (String message : loggedMessages) {
+      assertThat(message).doesNotContain(secret);
+    }
   }
 }
