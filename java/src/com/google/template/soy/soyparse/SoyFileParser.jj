@@ -180,8 +180,6 @@ import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 
 /**
@@ -961,31 +959,45 @@ TOKEN_MGR_DECLS: {
     SwitchTo(isInTemplate ? TEMPLATE_DEFAULT : DEFAULT);
   }
 
+  private static boolean hasBlankLines(CharSequence whitespaceStr) {
+    // Every caller passes a <WS>+ match (' ', '\t', '\n', '\r'), so a second '\n' guarantees a
+    // blank line.
+    int newlineCount = 0;
+    for (int i = 0; i < whitespaceStr.length(); i++) {
+      if (whitespaceStr.charAt(i) == '\n' && ++newlineCount == 2) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * If the matched whitespace token contains a blank line, stores the blank line as a "comment" for
    * the formatter. This should not be called on a token that contains non-whitespace.
    */
   void maybeAddBlankLines(Token whitespaceToken) {
-     SourceLocation tokenLocation = parser.createSrcLoc(whitespaceToken);
-    maybeAddBlankLines(tokenLocation.getBeginPoint(), tokenLocation.getEndPoint(),
-        whitespaceToken.image);
+    if (!hasBlankLines(whitespaceToken.image)) {
+      return;
+    }
+    addBlankLines(whitespaceToken.beginLine, whitespaceToken.endLine, whitespaceToken.image);
   }
 
   /**
    * If a stretch of whitespace contains a blank line (e.g. "\n\n"), stores the blank line for the
    * formatter.
    */
-  void maybeAddBlankLines(Point wsBegin, Point wsEnd, String whitespaceStr) {
-    // Since whitespace is consumed in quite a few different ways/places by the parser, regexing the
+  void maybeAddBlankLines(int wsBeginLine, int wsEndLine, String whitespaceStr) {
+    if (!hasBlankLines(whitespaceStr)) {
+      return;
+    }
+    addBlankLines(wsBeginLine, wsEndLine, whitespaceStr);
+  }
+
+  private void addBlankLines(int wsBeginLine, int wsEndLine, String whitespaceStr) {
+    // Since whitespace is consumed in quite a few different ways/places by the parser, scanning the
     // whitespace tokens and/or special tokens here is a little easier than splitting out separate
     // blank line tokens and handling them everywhere we handle whitespace (e.g. RawTextBuilder
     // relies on WS tokens to construct text offsets).
-    Matcher blankLineMatcher = Pattern.compile("\n(\\s*\n)+").matcher(whitespaceStr);
-    // If the whitespace didn't contain any blank lines, early exit.
-    if (!blankLineMatcher.find()) {
-      return;
-    }
-
 
     // If there was a blank line, construct a source location that starts at the first blank line
     // and ends at the last blank line.
@@ -993,14 +1005,14 @@ TOKEN_MGR_DECLS: {
     // The matched whitespace will always start at the "\n" at the end of the previous line. The
     // blank line starts at the beginning of the next line.
     SourceLocation.Point blankLineBegin =
-        SourceLocation.Point.create(wsBegin.line() + 1, 1);
+        SourceLocation.Point.create(wsBeginLine + 1, 1);
 
     // If the whitespace ends on a new line, the end point's line is blank. Otherwise, the stretch
     // of blank lines ended on the previous line.
     SourceLocation.Point blankLineEnd =
         whitespaceStr.charAt(whitespaceStr.length() - 1) == '\n'
-        ? SourceLocation.Point.create(wsEnd.line(), 1)
-        : SourceLocation.Point.create(wsEnd.line() - 1, 1);
+        ? SourceLocation.Point.create(wsEndLine, 1)
+        : SourceLocation.Point.create(wsEndLine - 1, 1);
 
     SourceLocation loc =
         new SourceLocation(
@@ -1066,10 +1078,10 @@ TOKEN_MGR_DECLS: {
 
 <DEFAULT, IN_CMD_TAG, EXPR, EXPR_NO_DOUBLE_QUOTE, EXPR_NO_SINGLE_QUOTE> SKIP: {
   < ( <WS> )+> {
-     maybeAddBlankLines(
-         Point.create(input_stream.getBeginLine(),input_stream.getBeginColumn()),
-         Point.create(input_stream.getEndLine(),input_stream.getEndColumn()),
-         image.toString());
+    if (hasBlankLines(image)) {
+      addBlankLines(
+          input_stream.getBeginLine(), input_stream.getEndLine(), image.toString());
+    }
   }
 }
 
@@ -1092,11 +1104,11 @@ TOKEN_MGR_DECLS: {
     // formatter.
     if (startOfLineComment > 0) {
       String whitespaceStr = matchedToken.image.substring(0, startOfLineComment);
-      Point wsBeginPoint = Point.create(matchedToken.beginLine, matchedToken.beginColumn);
+      int wsBeginLine = matchedToken.beginLine;
       trimTokenBegin(matchedToken, startOfLineComment - 1);
-      Point wsEndPoint =  Point.create(matchedToken.beginLine, matchedToken.beginColumn);
+      int wsEndLine = matchedToken.beginLine;
 
-      maybeAddBlankLines(wsBeginPoint, wsEndPoint, whitespaceStr);
+      maybeAddBlankLines(wsBeginLine, wsEndLine, whitespaceStr);
     }
 
    // Now we can add the line comment.
