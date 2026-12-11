@@ -16,6 +16,7 @@
 
 package com.google.template.soy.soyparse;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Utf8;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import com.google.template.soy.base.SourceLocation.Point;
@@ -28,6 +29,9 @@ import java.util.Arrays;
  * Extends the generated char stream here:
  */
 final class SoySimpleCharStream extends SimpleCharStream {
+  @VisibleForTesting static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
+  private static final int MIN_BUFFER_INCREMENT = 2048;
+
   // The length of each line (1-indexed), updated only up to the latest char we've parsed so far
   // (e.g. if we're midway through parsing line 150, only lines 1 - 149 will have the correct
   // lengths).
@@ -108,11 +112,62 @@ final class SoySimpleCharStream extends SimpleCharStream {
     return super.BeginToken();
   }
 
+  /**
+   * Overrides JavaCC's generated {@link SimpleCharStream#ExpandBuff} to grow the circular token
+   * buffers geometrically instead of by a fixed +2048 elements, avoiding O(N^2) copying on large
+   * tokens. {@link #MIN_BUFFER_INCREMENT} preserves the 2048-char minimum growth assumed by {@code
+   * SimpleCharStream.FillBuff}'s 2048-char wrap-around thresholds.
+   */
+  @Override
+  protected void ExpandBuff(boolean wrapAround) {
+    int newBufsize = nextBufferCapacity(bufsize, (long) bufsize + 1);
+    char[] newBuffer = new char[newBufsize];
+    int[] newBufline = new int[newBufsize];
+    int[] newBufcolumn = new int[newBufsize];
+
+    int tailLen = bufsize - tokenBegin;
+    System.arraycopy(buffer, tokenBegin, newBuffer, 0, tailLen);
+    System.arraycopy(bufline, tokenBegin, newBufline, 0, tailLen);
+    System.arraycopy(bufcolumn, tokenBegin, newBufcolumn, 0, tailLen);
+
+    if (wrapAround) {
+      System.arraycopy(buffer, 0, newBuffer, tailLen, bufpos);
+      System.arraycopy(bufline, 0, newBufline, tailLen, bufpos);
+      System.arraycopy(bufcolumn, 0, newBufcolumn, tailLen, bufpos);
+      bufpos += tailLen;
+    } else {
+      bufpos -= tokenBegin;
+    }
+
+    buffer = newBuffer;
+    bufline = newBufline;
+    bufcolumn = newBufcolumn;
+    maxNextCharInd = bufpos;
+    bufsize = newBufsize;
+    available = bufsize;
+    tokenBegin = 0;
+  }
+
+  /**
+   * Computes the next buffer capacity by doubling {@code currentCapacity} (growing by at least
+   * {@value #MIN_BUFFER_INCREMENT} elements), capped at {@link #MAX_ARRAY_SIZE}.
+   */
+  @VisibleForTesting
+  static int nextBufferCapacity(int currentCapacity, long minCapacity) {
+    if (minCapacity > MAX_ARRAY_SIZE) {
+      throw new OutOfMemoryError(
+          "Required buffer capacity exceeds maximum array size: " + minCapacity);
+    }
+    long doubled = (long) currentCapacity + Math.max((long) currentCapacity, MIN_BUFFER_INCREMENT);
+    return (int) Math.min(Math.max(doubled, minCapacity), MAX_ARRAY_SIZE);
+  }
+
   /** Update line lengths for the current char. */
   private void updateLineLengthsForNewChar() {
     // Increase the size of the array, if necessary.
     if (line >= lineLengths.length) {
-      lineLengths = Arrays.copyOf(lineLengths, Math.max(lineLengths.length, line) + 2048);
+      lineLengths =
+          Arrays.copyOf(lineLengths, nextBufferCapacity(lineLengths.length, (long) line + 1));
     }
 
     // Update the line lengths for the most recently parsed char.
