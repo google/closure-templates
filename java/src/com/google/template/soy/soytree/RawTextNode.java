@@ -500,6 +500,9 @@ public final class RawTextNode extends AbstractSoyNode
       return builder.setEndLocation(location.getEndPoint()).build(length, Reason.NONE);
     }
 
+    private static final int LINE_INDEX_THRESHOLD = 64;
+    private static final int[] EMPTY_INT_ARRAY = new int[0];
+
     // These arrays are parallel.
 
     /** The indexes into the raw text. */
@@ -510,6 +513,65 @@ public final class RawTextNode extends AbstractSoyNode
 
     /** Records the reason why there is a discontinuity in the line numbers at this offset. */
     private final Reason[] reasons;
+
+    /**
+     * Lazily built sorted indexes of every {@code '\r'} and every {@code '\n'} not immediately
+     * preceded by {@code '\r'} in the owning {@code RawTextNode}'s raw text. Stored directly as a
+     * primitive array to avoid a wrapper allocation and stay compatible with {@code CopyNodeTest}
+     * traversal.
+     */
+    @Nullable private volatile int[] lineEnds;
+
+    private static int[] buildLineEnds(String text) {
+      int len = text.length();
+      int[] ends = new int[16];
+      int count = 0;
+      for (int i = 0; i < len; i++) {
+        char c = text.charAt(i);
+        if (c == '\n' || c == '\r') {
+          if (count == ends.length) {
+            ends = Arrays.copyOf(ends, ends.length * 2);
+          }
+          ends[count++] = i;
+          if (c == '\r' && i + 1 < len && text.charAt(i + 1) == '\n') {
+            i++;
+          }
+        }
+      }
+      return count == 0 ? EMPTY_INT_ARRAY : Arrays.copyOf(ends, count);
+    }
+
+    private static Point advanceWithLineEnds(
+        String text, int[] lineEnds, Point startPoint, int start, int textIndex) {
+      int line = startPoint.line();
+      int column = startPoint.column();
+      if (start > 0 && text.charAt(start) == '\n' && text.charAt(start - 1) == '\r') {
+        line++;
+        column = 1;
+        start++;
+      }
+      int firstIdx = lowerBound(lineEnds, start);
+      int endIdx = lowerBound(lineEnds, textIndex);
+      int numBreaks = endIdx - firstIdx;
+      if (numBreaks == 0) {
+        return Point.create(line, column + (textIndex - start));
+      }
+      line += numBreaks;
+      int lastBreak = lineEnds[endIdx - 1];
+      int nextLineStart =
+          text.charAt(lastBreak) == '\r'
+                  && lastBreak + 1 < text.length()
+                  && text.charAt(lastBreak + 1) == '\n'
+              ? lastBreak + 2
+              : lastBreak + 1;
+      column = 1 + Math.max(0, textIndex - nextLineStart);
+      return Point.create(line, column);
+    }
+
+    private static int lowerBound(int[] a, int key) {
+      int pos = Arrays.binarySearch(a, key);
+      return pos >= 0 ? pos : -(pos + 1);
+    }
 
     private SourceOffsets(int[] indexes, Point[] points, Reason[] reasons) {
       this.indexes = checkNotNull(indexes);
@@ -562,10 +624,19 @@ public final class RawTextNode extends AbstractSoyNode
      */
     private Point getLocationOf(String text, int startLocation, int textIndex) {
       Point point = points[startLocation];
+      int start = indexes[startLocation];
+      int[] lineEnds = this.lineEnds;
+      if (lineEnds != null) {
+        return advanceWithLineEnds(text, lineEnds, point, start, textIndex);
+      }
+      if (textIndex - start > LINE_INDEX_THRESHOLD) {
+        lineEnds = buildLineEnds(text);
+        this.lineEnds = lineEnds;
+        return advanceWithLineEnds(text, lineEnds, point, start, textIndex);
+      }
       int line = point.line();
       int column = point.column();
 
-      int start = indexes[startLocation];
       int i = start;
       for (; i < textIndex; i++) {
         char c = text.charAt(i);
