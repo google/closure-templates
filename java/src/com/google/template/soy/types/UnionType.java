@@ -34,6 +34,9 @@ import java.util.function.Predicate;
 public abstract class UnionType extends SoyType {
 
   /** Comparator that defines the ordering of types. */
+  // TODO(nicholasyu): NamedType#toString() drops the Soy namespace, so using this comparator in
+  // ImmutableSortedSet deduplicates distinct NamedTypes (and composite types containing them) that
+  // share a short name across different namespaces.
   static final Comparator<SoyType> MEMBER_ORDER = comparing(SoyType::toString);
 
   /**

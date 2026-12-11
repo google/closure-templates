@@ -36,7 +36,6 @@ import com.google.template.soy.soytree.SoyFileNode;
 import com.google.template.soy.soytree.SoyTreeUtils;
 import com.google.template.soy.soytree.defn.SymbolVar;
 import com.google.template.soy.soytree.defn.SymbolVar.SymbolKind;
-import com.google.template.soy.types.UnionType;
 import java.util.function.Supplier;
 
 /** Reports errors for illegal symbol references. */
@@ -143,7 +142,8 @@ final class CheckValidVarrefsPass implements CompilerFilePass {
   private boolean isOverloadedExtern(VarDefn defn) {
     if (defn instanceof SymbolVar symbolVar && symbolVar.getSymbolKind() == SymbolKind.EXTERN) {
       if (symbolVar.isImported()) {
-        return symbolVar.type() instanceof UnionType;
+        FileMetadata fileMetadata = fileSetMetadata.get().getFile(symbolVar.getSourceFilePath());
+        return fileMetadata != null && fileMetadata.isOverloadedExtern(symbolVar.getSymbol());
       } else {
         return externIndex.get(symbolVar.name()).size() > 1;
       }
