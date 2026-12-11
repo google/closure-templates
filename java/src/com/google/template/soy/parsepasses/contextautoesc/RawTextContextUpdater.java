@@ -16,6 +16,7 @@
 
 package com.google.template.soy.parsepasses.contextautoesc;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.base.Preconditions.checkState;
 
@@ -30,6 +31,7 @@ import com.google.template.soy.parsepasses.contextautoesc.Context.UriPart;
 import com.google.template.soy.parsepasses.contextautoesc.Context.UriType;
 import com.google.template.soy.soytree.HtmlContext;
 import com.google.template.soy.soytree.RawTextNode;
+import java.util.IdentityHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.annotation.Nullable;
@@ -79,6 +81,8 @@ import javax.annotation.Nullable;
  */
 final class RawTextContextUpdater {
 
+  private static final int MATCH_CACHE_THRESHOLD = 128;
+
   /**
    * @param rawTextNode A chunk of HTML/CSS/JS.
    * @param context The context before rawText.
@@ -95,17 +99,20 @@ final class RawTextContextUpdater {
     }
     int offset = 0;
     int length = rawText.length();
-    RawTextContextUpdater cu = new RawTextContextUpdater(context);
+    RawTextContextUpdater cu = new RawTextContextUpdater(context, length > MATCH_CACHE_THRESHOLD);
     while (offset < length) {
-      offset += cu.processNextToken(rawTextNode, offset, rawText.substring(offset));
+      offset += cu.processNextToken(rawTextNode, offset, rawText);
     }
     return cu.context;
   }
 
   private Context context;
+  private final boolean enableMatchCache;
+  @Nullable private MatchCache matchCache;
 
-  private RawTextContextUpdater(Context context) {
+  private RawTextContextUpdater(Context context, boolean enableMatchCache) {
     this.context = checkNotNull(context);
+    this.enableMatchCache = enableMatchCache;
   }
 
   /**
@@ -113,7 +120,7 @@ final class RawTextContextUpdater {
    *
    * @param node The node currently being processed
    * @param offset The offset into the node where text starts
-   * @param text Non empty.
+   * @param text The full text string being processed (remaining slice is {@code [offset, len)}).
    * @return the number of characters consumed
    */
   private int processNextToken(RawTextNode node, int offset, String text) {
@@ -126,9 +133,90 @@ final class RawTextContextUpdater {
               + " @"
               + node.substringLocation(offset, offset + 1));
     }
-    Processor.Result result = processor.processText(context, node, offset, text);
+    MatchCache cache = null;
+    if (enableMatchCache && processor.usesMatchCache()) {
+      if (matchCache == null) {
+        matchCache = new MatchCache();
+      }
+      cache = matchCache;
+    }
+    Processor.Result result = processor.processText(context, node, offset, text, cache);
     this.context = result.nextContext();
     return result.numCharactersConsumed();
+  }
+
+  /**
+   * Per-{@link #processRawText} cache of next literal/regex match positions across monotonically
+   * advancing offsets, turning repeated full-suffix scans from O(N^2) into O(N).
+   */
+  static final class MatchCache {
+    @Nullable private IdentityHashMap<Transition, CachedPattern> patternCache;
+    @Nullable private IdentityHashMap<Transition, Integer> literalCache;
+
+    private int findLiteral(Transition transition, String text, int offset) {
+      if (literalCache == null) {
+        literalCache = new IdentityHashMap<>(8);
+      }
+      Integer cached = literalCache.get(transition);
+      if (cached != null) {
+        int pos = cached;
+        if (pos == -1 || pos >= offset) {
+          return pos;
+        }
+      }
+      int pos = text.indexOf(transition.literal, offset);
+      literalCache.put(transition, pos);
+      return pos;
+    }
+
+    private CachedPattern getPattern(Transition transition, String text) {
+      if (patternCache == null) {
+        patternCache = new IdentityHashMap<>(8);
+      }
+      CachedPattern cached = patternCache.get(transition);
+      if (cached == null) {
+        cached = new CachedPattern(transition, text);
+        patternCache.put(transition, cached);
+      }
+      return cached;
+    }
+  }
+
+  private static final class CachedPattern {
+    final Matcher findMatcher;
+    @Nullable final Matcher anchorMatcher;
+    boolean hasScanned;
+    int lastScannedOffset = -1;
+    int nextStart = -1;
+
+    CachedPattern(Transition transition, String text) {
+      this.findMatcher = transition.pattern.matcher(text);
+      this.anchorMatcher = transition.hasStartAnchor ? transition.pattern.matcher(text) : null;
+    }
+
+    @Nullable
+    Matcher findEarliest(int offset, int length) {
+      boolean staleAnchor =
+          anchorMatcher != null && nextStart == offset && offset > lastScannedOffset;
+      if (!hasScanned || (nextStart != -1 && (nextStart < offset || staleAnchor))) {
+        findMatcher.region(offset, length);
+        if (findMatcher.find()) {
+          nextStart = findMatcher.start();
+        } else {
+          nextStart = -1;
+        }
+        hasScanned = true;
+        lastScannedOffset = offset;
+        return nextStart != -1 ? findMatcher : null;
+      }
+      if (anchorMatcher != null && offset > lastScannedOffset) {
+        anchorMatcher.region(offset, length);
+        if (anchorMatcher.lookingAt()) {
+          return anchorMatcher;
+        }
+      }
+      return nextStart != -1 ? findMatcher : null;
+    }
   }
 
   interface Processor {
@@ -143,7 +231,16 @@ final class RawTextContextUpdater {
       abstract int numCharactersConsumed();
     }
 
-    Result processText(Context context, RawTextNode node, int offset, String text);
+    default boolean usesMatchCache() {
+      return false;
+    }
+
+    Result processText(
+        Context context,
+        RawTextNode node,
+        int offset,
+        String text,
+        @Nullable MatchCache matchCache);
   }
 
   private static final class TransitionSetProcessor implements Processor {
@@ -152,14 +249,34 @@ final class RawTextContextUpdater {
     }
 
     final ImmutableList<Transition> transitions;
+    final boolean hasPatternOrLiteral;
 
     TransitionSetProcessor(ImmutableList<Transition> transitions) {
       this.transitions = transitions;
+      boolean patternOrLiteral = false;
+      for (Transition transition : transitions) {
+        if (transition.pattern != null || transition.literal != null) {
+          patternOrLiteral = true;
+          break;
+        }
+      }
+      this.hasPatternOrLiteral = patternOrLiteral;
     }
 
     @Override
-    public Result processText(Context context, RawTextNode node, int offset, String text) {
+    public boolean usesMatchCache() {
+      return hasPatternOrLiteral;
+    }
+
+    @Override
+    public Result processText(
+        Context context,
+        RawTextNode node,
+        int offset,
+        String text,
+        @Nullable MatchCache matchCache) {
       // Find the transition whose pattern matches earliest in the raw text (and is applicable)
+      int length = text.length();
       int numCharsConsumed;
       Context next;
       int earliestStart = Integer.MAX_VALUE;
@@ -167,29 +284,26 @@ final class RawTextContextUpdater {
       Transition earliestTransition = null;
       Matcher earliestMatcher = null;
       for (Transition transition : transitions) {
+        if (earliestStart == offset) {
+          break;
+        }
         if (transition.pattern != null) {
-          Matcher matcher = transition.pattern.matcher(text);
-          // Ideally we would use Matcher.region to limit the scope of text being examined so we
-          // don't find matches past the current earliest end.  However, since some transitions aree
-          // triggered by multicharacter regexes, arbitrarily limiting the range might prevent
-          // legitamate matches.  Switching to fully lexer style matches is the most performant
-          // solution.
-          // For each transition:
-
-          // look for matches, if the match is later than the current earliest match, give up
-          // otherwise if the match is applicable, store it.
-          // NOTE: matcher.find() returns matches in sequential order.
+          if (!transition.isApplicableTo(context)) {
+            continue;
+          }
           try {
-            while (matcher.find() && matcher.start() < earliestStart) {
-              int start = matcher.start();
-              int end = matcher.end();
-              if (transition.isApplicableTo(context, matcher)) {
-                earliestStart = start;
-                earliestEnd = end;
-                earliestTransition = transition;
-                earliestMatcher = matcher;
-                break;
-              }
+            Matcher matcher;
+            if (matchCache != null) {
+              matcher = matchCache.getPattern(transition, text).findEarliest(offset, length);
+            } else {
+              Matcher m = transition.pattern.matcher(text).region(offset, length);
+              matcher = m.find() ? m : null;
+            }
+            if (matcher != null && matcher.start() < earliestStart) {
+              earliestStart = matcher.start();
+              earliestEnd = matcher.end();
+              earliestTransition = transition;
+              earliestMatcher = matcher;
             }
           } catch (StackOverflowError soe) {
             // catch and annotate with the pattern.
@@ -200,48 +314,49 @@ final class RawTextContextUpdater {
                 soe);
           }
         } else if (transition.literal != null) {
-          String needle = transition.literal;
-          String range =
-              earliestStart != Integer.MAX_VALUE
-                  ? text.substring(0, Math.min(earliestStart + needle.length() - 1, text.length()))
-                  : text;
-          int index = range.indexOf(needle);
-          if (index != -1 && transition.isApplicableTo(context, null)) {
-            checkState(index < earliestStart);
+          if (!transition.isApplicableTo(context)) {
+            continue;
+          }
+          int index =
+              matchCache != null
+                  ? matchCache.findLiteral(transition, text, offset)
+                  : text.indexOf(transition.literal, offset);
+          if (index != -1 && index < earliestStart) {
             earliestStart = index;
-            earliestEnd = index + needle.length();
+            earliestEnd = index + transition.literal.length();
             earliestTransition = transition;
             earliestMatcher = null;
-        }
-      } else {
-        if (text.length() < earliestStart && transition.isApplicableTo(context, null)) {
-          earliestStart = text.length();
-          earliestEnd = text.length();
-          earliestTransition = transition;
-          earliestMatcher = null;
+          }
+        } else {
+          if (length < earliestStart && transition.isApplicableTo(context)) {
+            earliestStart = length;
+            earliestEnd = length;
+            earliestTransition = transition;
+            earliestMatcher = null;
+          }
         }
       }
-    }
 
-    if (earliestTransition != null) {
-      int transitionOffset = offset;
-      // the earliest start might be at the end for null transitions.
-      if (earliestStart < text.length()) {
-        transitionOffset += earliestStart;
+      if (earliestTransition != null) {
+        // the earliest start might be at the end for null transitions.
+        int transitionOffset = earliestStart < length ? earliestStart : offset;
+        next =
+            earliestTransition.computeNextContext(node, transitionOffset, context, earliestMatcher);
+        numCharsConsumed = earliestEnd - offset;
+      } else {
+        throw SoyAutoescapeException.createWithNode(
+            "Error determining next state when encountering \""
+                + text.substring(offset)
+                + "\" in "
+                + context,
+            // calculate a raw text node that points at the beginning of the string that couldn't
+            // bet matched.
+            node.substring(Integer.MAX_VALUE /* bogus id */, offset));
       }
-      next =
-          earliestTransition.computeNextContext(node, transitionOffset, context, earliestMatcher);
-      numCharsConsumed = earliestEnd;
-    } else {
-      throw SoyAutoescapeException.createWithNode(
-          "Error determining next state when encountering \"" + text + "\" in " + context,
-          // calculate a raw text node that points at the beginning of the string that couldn't
-          // bet matched.
-          node.substring(Integer.MAX_VALUE /* bogus id */, offset));
-    }
       if (numCharsConsumed == 0 && next.state() == context.state()) {
-      throw new IllegalStateException("Infinite loop at `" + text + "` / " + context);
-    }
+        throw new IllegalStateException(
+            "Infinite loop at `" + text.substring(offset) + "` / " + context);
+      }
       return Result.create(next, numCharsConsumed);
     }
   }
@@ -254,37 +369,75 @@ final class RawTextContextUpdater {
     // If both fields are null, then this is a special 'self transition' that matches the end of
     // input.  This is used to create a base case in matching multiple transitions.
 
+    /**
+     * Returns whether {@code regex} contains a region-start or boundary anchor ({@code ^} outside
+     * {@code [...]}, {@code \b}, {@code \B}, {@code \A}, {@code \G}) whose matchability can change
+     * as {@code region(offset, length)} advances.
+     */
+    private static boolean hasStartAnchor(String regex) {
+      boolean inCharClass = false;
+      for (int i = 0; i < regex.length(); i++) {
+        char c = regex.charAt(i);
+        if (c == '\\') {
+          if (i + 1 < regex.length()) {
+            char next = regex.charAt(++i);
+            if (!inCharClass && (next == 'b' || next == 'B' || next == 'A' || next == 'G')) {
+              return true;
+            }
+          }
+        } else if (c == '[') {
+          inCharClass = true;
+        } else if (c == ']') {
+          inCharClass = false;
+        } else if (c == '^' && !inCharClass) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     /** Matches a pattern. */
     @Nullable final Pattern pattern;
+
+    /**
+     * Whether {@link #pattern} may match differently at a region start boundary ({@code ^}, {@code
+     * \b}, {@code \B}, {@code \A}, {@code \G}).
+     */
+    final boolean hasStartAnchor;
 
     /** For matching a literal string. */
     @Nullable final String literal;
 
     Transition(Pattern pattern) {
       this.pattern = pattern;
+      String regex = pattern.pattern();
+      checkArgument(
+          !regex.contains("(?<=") && !regex.contains("(?<!"),
+          "Lookbehind patterns are not supported by MatchCache: %s",
+          regex);
+      this.hasStartAnchor = hasStartAnchor(regex);
       this.literal = null;
     }
 
     Transition(String literal) {
       this.pattern = null;
+      this.hasStartAnchor = false;
       this.literal = literal;
     }
 
     Transition() {
       this.pattern = null;
+      this.hasStartAnchor = false;
       this.literal = null;
     }
 
     /**
-     * True iff this transition can produce a context after the text in rawText[0:matcher.end()].
-     * This should not destructively modify the matcher. Specifically, it should not call {@code
-     * find()} again.
+     * True iff this transition is applicable in {@code prior} context. Evaluated before matching so
+     * inapplicable transitions can be skipped without scanning.
      *
-     * @param prior The context before the start of the token in matcher.
-     * @param matcher The token matched by {@code this.pattern} or {@code null} if this transition
-     *     uses a {@code literal}
+     * @param prior The context before scanning for this transition.
      */
-    boolean isApplicableTo(Context prior, @Nullable Matcher matcher) {
+    boolean isApplicableTo(Context prior) {
       return true;
     }
 
@@ -435,9 +588,9 @@ final class RawTextContextUpdater {
           // are processed unescaped.
           return UriPart.QUERY;
         }
-        // fall through
+      // fall through
       case AUTHORITY_OR_PATH:
-        // fall through
+      // fall through
       case UNKNOWN_PRE_FRAGMENT:
         if (matchChar == '?') {
           // Upon a ? we can be pretty sure we're in the query. While it's possible for something
@@ -445,14 +598,14 @@ final class RawTextContextUpdater {
           // we're in the query, because query params are escaped more strictly than the fragment.
           return UriPart.QUERY;
         }
-        // fall through
+      // fall through
       case QUERY:
       case UNKNOWN:
         if (matchChar == '#') {
           // A # anywhere proves we're in the fragment, even if we're already in the fragment.
           return UriPart.FRAGMENT;
         }
-        // fall through
+      // fall through
       case FRAGMENT:
         // No transitions for fragment.
         return uriPart;
@@ -462,7 +615,7 @@ final class RawTextContextUpdater {
       case TRUSTED_RESOURCE_URI_END:
         throw new AssertionError("impossible");
       case NONE:
-        // generally impossible
+      // generally impossible
       case START:
         // fall-through.  this should have been handled by our callers
     }
@@ -478,7 +631,7 @@ final class RawTextContextUpdater {
   private static final Transition URI_PART_TRANSITION =
       new Transition(Pattern.compile("([:./&?=#])|\\z")) {
         @Override
-        boolean isApplicableTo(Context prior, Matcher matcher) {
+        boolean isApplicableTo(Context prior) {
           return prior.uriType() != UriType.TRUSTED_RESOURCE;
         }
 
@@ -501,7 +654,7 @@ final class RawTextContextUpdater {
   private static final Transition URI_START_TRANSITION =
       new Transition(Pattern.compile("(?i)^(javascript|data|blob|filesystem):")) {
         @Override
-        boolean isApplicableTo(Context prior, Matcher matcher) {
+        boolean isApplicableTo(Context prior) {
           return prior.uriPart() == UriPart.START && prior.uriType() != UriType.TRUSTED_RESOURCE;
         }
 
@@ -546,7 +699,7 @@ final class RawTextContextUpdater {
     }
 
     @Override
-    boolean isApplicableTo(Context prior, @Nullable Matcher matcher) {
+    boolean isApplicableTo(Context prior) {
       return prior.uriType() == UriType.TRUSTED_RESOURCE;
     }
 
@@ -574,7 +727,7 @@ final class RawTextContextUpdater {
           } else {
             context = context.derive(UriPart.AUTHORITY_OR_PATH);
           }
-          // and fall-through
+        // and fall-through
         case AUTHORITY_OR_PATH:
           int queryIndex = match.indexOf('?');
           if (queryIndex == -1) {
@@ -584,7 +737,7 @@ final class RawTextContextUpdater {
           if (queryIndex != -1) {
             context = context.derive(UriPart.QUERY);
           }
-          // fall-through
+        // fall-through
         case QUERY:
           if (match.indexOf('#') == -1) {
             // still in the query
@@ -643,7 +796,12 @@ final class RawTextContextUpdater {
     static final JsLexerProcessor INSTANCE = new JsLexerProcessor();
 
     @Override
-    public Result processText(Context context, RawTextNode node, int offset, String text) {
+    public Result processText(
+        Context context,
+        RawTextNode node,
+        int offset,
+        String text,
+        @Nullable MatchCache matchCache) {
       try {
 
         Context next = JsLexerTokenManager.calculateTransitions(context, text, offset);

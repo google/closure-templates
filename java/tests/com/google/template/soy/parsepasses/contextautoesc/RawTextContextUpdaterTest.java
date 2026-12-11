@@ -456,6 +456,31 @@ public final class RawTextContextUpdaterTest {
         "JS", "`\\${\\`\\${\\`foo\\`}\\`}\\`", "JS_TEMPLATE_LITERAL jsTemplateLiteralNestDepth=1");
   }
 
+  @Test
+  public void testLargeCssAndBoundaryAnchors() {
+    String padding = ".a{content:\"x\";font-family:'y';/*c*/}".repeat(100);
+    // Start-anchored transitions immediately following string/comment end tokens (> 128 chars).
+    assertTransition("CSS", padding + "\"x\"background:url('", "CSS_SQ_URI START MEDIA");
+    assertTransition("CSS", padding + "'x'url(\"", "CSS_DQ_URI START NORMAL");
+    assertTransition("CSS", padding + "/*c*/@import '", "CSS_SQ_URI START TRUSTED_RESOURCE");
+    assertTransition("CSS", padding + "background:url('https://a.com/x?a=1')", "CSS");
+    assertTransition(
+        "CSS",
+        padding + "background:url(\"javascript:alert(1)",
+        "CSS_DQ_URI DANGEROUS_SCHEME MEDIA");
+    // Dangerous-scheme URI after a benign URI caches nextStart = -1 for URI_START_TRANSITION,
+    // exercising CachedPattern.anchorMatcher at the second URI's start offset.
+    assertTransition(
+        "CSS",
+        padding + "background:url('https://a.com') background:url('javascript:alert(1)",
+        "CSS_SQ_URI DANGEROUS_SCHEME MEDIA");
+    assertTransition(
+        "CSS",
+        padding + "background:url(\"https://a.com\") url(\"data:text/html,foo",
+        "CSS_DQ_URI DANGEROUS_SCHEME NORMAL");
+    assertTransition("CSS", padding + "\"bad\nstring\"", "ERROR");
+  }
+
   private static void assertTransition(String from, String rawText, String to) {
     Context endContext;
     try {
