@@ -2353,6 +2353,111 @@ public final class ContextualAutoescaperTest {
                 "  {@param untrusted: html}\n",
                 "{$untrusted |escapeHtml}\n",
                 "{/template}"));
+
+    // Modifying templates require private visibility but are invoked via their public modifiable
+    // base template, so their sanitized parameters must not be treated as trusted.
+    assertContextualRewriting(
+        join(
+            "{namespace ns}\n\n",
+            "{template base modifiable=\"true\" usevarianttype=\"string\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted |escapeHtml}\n",
+            "{/template}\n\n",
+            "{template mod visibility=\"private\" modifies=\"base\" variant=\"'v'\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted |escapeHtml}\n",
+            "{/template}"),
+        join(
+            "{namespace ns}\n\n",
+            "{template base modifiable=\"true\" usevarianttype=\"string\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted}\n",
+            "{/template}\n\n",
+            "{template mod visibility=\"private\" modifies=\"base\" variant=\"'v'\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted}\n",
+            "{/template}"));
+
+    // Private templates with both a safe static call and a dynamic callee expression (or data
+    // expression reference) must not trust sanitized params, and uncalled private templates must
+    // fail closed.
+    assertContextualRewriting(
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param cond: bool}\n",
+            "  {@param untrusted: html}\n",
+            "{call sub}{param untrusted kind=\"html\"}foo{/param}{/call}",
+            "{call $cond ? sub : other}{param untrusted: $untrusted /}{/call}\n",
+            "{/template}\n\n",
+            "{template sub visibility=\"private\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted |escapeHtml}\n",
+            "{/template}\n\n",
+            "{template other visibility=\"private\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted |escapeHtml}\n",
+            "{/template}\n\n",
+            "{template uncalled visibility=\"private\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted |escapeHtml}\n",
+            "{/template}"),
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param cond: bool}\n",
+            "  {@param untrusted: html}\n",
+            "{call sub}{param untrusted kind=\"html\"}foo{/param}{/call}",
+            "{call $cond ? sub : other}{param untrusted: $untrusted /}{/call}\n",
+            "{/template}\n\n",
+            "{template sub visibility=\"private\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted}\n",
+            "{/template}\n\n",
+            "{template other visibility=\"private\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted}\n",
+            "{/template}\n\n",
+            "{template uncalled visibility=\"private\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted}\n",
+            "{/template}"));
+
+    // Private templates with both a safe static call and a template literal inside a CallNode
+    // data expression must not trust sanitized params.
+    assertContextualRewriting(
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param untrusted: html}\n",
+            "{call dataRef}{param untrusted kind=\"html\"}foo{/param}{/call}",
+            "{call helper data=\"record(fn: dataRef, untrusted: $untrusted)\" /}\n",
+            "{/template}\n\n",
+            "{template helper visibility=\"private\"}\n",
+            "  {@param fn: template (untrusted: html) => html}\n",
+            "  {@param untrusted: html}\n",
+            "{call $fn}{param untrusted: $untrusted /}{/call}\n",
+            "{/template}\n\n",
+            "{template dataRef visibility=\"private\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted |escapeHtml}\n",
+            "{/template}"),
+        join(
+            "{namespace ns}\n\n",
+            "{template main}\n",
+            "  {@param untrusted: html}\n",
+            "{call dataRef}{param untrusted kind=\"html\"}foo{/param}{/call}",
+            "{call helper data=\"record(fn: dataRef, untrusted: $untrusted)\" /}\n",
+            "{/template}\n\n",
+            "{template helper visibility=\"private\"}\n",
+            "  {@param fn: template (untrusted: html) => html}\n",
+            "  {@param untrusted: html}\n",
+            "{call $fn}{param untrusted: $untrusted /}{/call}\n",
+            "{/template}\n\n",
+            "{template dataRef visibility=\"private\"}\n",
+            "  {@param untrusted: html}\n",
+            "{$untrusted}\n",
+            "{/template}"));
   }
 
   @Test

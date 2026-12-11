@@ -30,6 +30,7 @@ import com.google.template.soy.data.SanitizedContent.ContentKind;
 import com.google.template.soy.data.SanitizedContentOperator;
 import com.google.template.soy.data.internal.Converters;
 import com.google.template.soy.exprtree.ExprNode;
+import com.google.template.soy.exprtree.ExprRootNode;
 import com.google.template.soy.exprtree.TemplateLiteralNode;
 import com.google.template.soy.exprtree.VarRefNode;
 import com.google.template.soy.shared.internal.ShortCircuitable;
@@ -52,6 +53,7 @@ import com.google.template.soy.soytree.SoyNode;
 import com.google.template.soy.soytree.SoyNode.ExprHolderNode;
 import com.google.template.soy.soytree.SoyNode.ParentSoyNode;
 import com.google.template.soy.soytree.SoyTreeUtils;
+import com.google.template.soy.soytree.TemplateBasicNode;
 import com.google.template.soy.soytree.TemplateNode;
 import com.google.template.soy.soytree.Visibility;
 import com.google.template.soy.soytree.defn.LocalVar;
@@ -105,12 +107,19 @@ final class Rewriter {
       ImmutableSet.Builder<String> nonStaticLiterals = ImmutableSet.builder();
       ImmutableListMultimap.Builder<String, CallBasicNode> staticCalls =
           ImmutableListMultimap.builder();
-      SoyTreeUtils.allNodes(file)
-          .forEach(node -> {
-            if (node instanceof TemplateLiteralNode literal && !literal.isStaticCall()) {
-              nonStaticLiterals.add(literal.getResolvedName());
-            } else if (node instanceof CallBasicNode call && call.isStaticCall()) {
+      SoyTreeUtils.allNodesOfType(file, ExprHolderNode.class)
+          .forEach(holder -> {
+            ExprRootNode staticCalleeExpr = null;
+            if (holder instanceof CallBasicNode call && call.isStaticCall()) {
               staticCalls.put(call.getCalleeName(), call);
+              staticCalleeExpr = call.getCalleeExpr();
+            }
+            for (ExprRootNode expr : holder.getExprList()) {
+              if (expr.equals(staticCalleeExpr)) {
+                continue;
+              }
+              SoyTreeUtils.allNodesOfType(expr, TemplateLiteralNode.class)
+                  .forEach(literal -> nonStaticLiterals.add(literal.getResolvedName()));
             }
           });
       return new FileCallIndex(nonStaticLiterals.build(), staticCalls.build());
@@ -239,10 +248,11 @@ final class Rewriter {
       if (param.isInjected()) {
         return null; // can't validate injected parameters
       }
-      // if it is private we know that all callers are in this file.  Find them and check
-      // if they are all passing the parameter with a consistent kind
-      if (template.getVisibility() != Visibility.PRIVATE) {
-        return null; // can only find all callers for private templates
+      // Only non-modifying private templates have all callers in this file; modifying templates
+      // require Visibility.PRIVATE but are invoked via their public modifiable base template.
+      if (template.getVisibility() != Visibility.PRIVATE
+          || (template instanceof TemplateBasicNode basic && basic.getModifiesExpr() != null)) {
+        return null; // can only find all callers for non-modifying private templates
       }
       SoyType paramType = param.type().getEffectiveType();
       if (!(paramType instanceof SanitizedType)) {
@@ -255,7 +265,12 @@ final class Rewriter {
         return null;
       }
       SanitizedContentKind expectedKind = ((SanitizedType) paramType).getContentKind();
-      for (CallBasicNode callNode : callIndex.staticCallsByCallee.get(template.getTemplateName())) {
+      ImmutableList<CallBasicNode> staticCalls =
+          callIndex.staticCallsByCallee.get(template.getTemplateName());
+      if (staticCalls.isEmpty()) {
+        return null;
+      }
+      for (CallBasicNode callNode : staticCalls) {
         if (!doesCallPassCompatibleContentForParameter(callNode, expectedKind, param.name())) {
           return null;
         }
