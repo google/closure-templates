@@ -193,6 +193,7 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
         typeInfo,
         analysis,
         innerMethods,
+        new DetachState(variables, parameterLookup.getStackFrame()),
         appendableVar,
         variables,
         parameterLookup,
@@ -200,22 +201,23 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
         constantCompiler,
         javaSourceFunctionCompiler,
         fileSetMetadata,
-        null);
+        /* returnMapper= */ null);
   }
 
   private static SoyNodeCompiler create(
       SoyNode context,
-      TypeInfo typeInfo,
+      @Nullable TypeInfo typeInfo,
       TemplateAnalysis analysis,
-      InnerMethods innerMethods,
-      AppendableExpression appendableVar,
+      @Nullable InnerMethods innerMethods,
+      @Nullable DetachState detachState,
+      @Nullable AppendableExpression appendableVar,
       TemplateVariableManager variables,
       TemplateParameterLookup parameterLookup,
-      FieldManager fields,
+      @Nullable FieldManager fields,
       BasicExpressionCompiler constantCompiler,
       JavaSourceFunctionCompiler javaSourceFunctionCompiler,
       FileSetMetadata fileSetMetadata,
-      Function<SoyExpression, SoyExpression> returnMapper) {
+      @Nullable Function<SoyExpression, SoyExpression> returnMapper) {
     // We pass a lazy supplier of render context so that lazy closure compiler classes that don't
     // generate detach logic don't trigger capturing this value into a field.
     ExpressionCompiler expressionCompiler =
@@ -233,7 +235,7 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
         typeInfo,
         analysis,
         innerMethods,
-        null,
+        detachState,
         variables,
         parameterLookup,
         fields,
@@ -256,13 +258,14 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
       Function<SoyExpression, SoyExpression> returnMapper) {
     return create(
         context,
-        null,
+        /* typeInfo= */ null,
         ExternCompiler.EXTERN_CONTEXT,
-        null,
-        null,
+        /* innerMethods= */ null,
+        /* detachState= */ null,
+        /* appendableVar= */ null,
         variables,
         parameterLookup,
-        null,
+        /* fields= */ null,
         constantCompiler,
         javaSourceFunctionCompiler,
         fileSetMetadata,
@@ -273,7 +276,7 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
   @Nullable final TypeInfo typeInfo;
   final TemplateAnalysis analysis;
   @Nullable final InnerMethods innerMethods;
-  @Nullable private DetachState detachState;
+  @Nullable private final DetachState detachState;
   final TemplateVariableManager variables;
   final TemplateParameterLookup parameterLookup;
   @Nullable final FieldManager fields;
@@ -302,7 +305,8 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
       BasicExpressionCompiler constantCompiler,
       JavaSourceFunctionCompiler javaSourceFunctionCompiler,
       FileSetMetadata fileSetMetadata,
-      Function<SoyExpression, SoyExpression> returnMapper) {
+      @Nullable Function<SoyExpression, SoyExpression> returnMapper) {
+    checkState((detachState == null) == (returnMapper != null));
     this.context = checkNotNull(context);
     this.typeInfo = typeInfo;
     this.analysis = checkNotNull(analysis);
@@ -354,18 +358,11 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
    * Returns whether we are compiling a function ({autoimpl}) block, as opposed to a template block.
    */
   private boolean isFunctionBlock() {
-    return appendableExpression == null;
+    return detachState == null;
   }
 
   DetachState getDetachState() {
-    if (detachState == null) {
-      detachState = new DetachState(variables, parameterLookup.getStackFrame());
-    }
-    return detachState;
-  }
-
-  @Nullable
-  DetachState getNullableDetachState() {
+    checkState(detachState != null, "Cannot detach in a function block");
     return detachState;
   }
 
@@ -534,12 +531,22 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
     for (SoyNode child : node.getChildren()) {
       if (child instanceof IfCondNode) {
         IfCondNode icn = (IfCondNode) child;
-        Label reattachPoint = newLabel();
-        Branch cond = compileIfCondNode(icn, reattachPoint, node.getHtmlContext());
-        Statement block = visitChildrenInNewScope(icn);
-        // TODO: b/375681066 - tag the label here instead of on the expression since the compiler
-        // occasionally prove the condition to be trivial and remove the branch expression.
-        ifs.add(IfBlock.create(reattachPoint, cond, block));
+        if (isFunctionBlock()) {
+          Branch cond =
+              exprCompiler
+                  .asBasicCompilerWithoutDetaches()
+                  .compile(icn.getExpr())
+                  .compileToBranch();
+          Statement block = visitChildrenInNewScope(icn);
+          ifs.add(IfBlock.create(cond, block));
+        } else {
+          Label reattachPoint = newLabel();
+          Branch cond = compileIfCondNode(icn, reattachPoint, node.getHtmlContext());
+          Statement block = visitChildrenInNewScope(icn);
+          // TODO: b/375681066 - tag the label here instead of on the expression since the compiler
+          // occasionally prove the condition to be trivial and remove the branch expression.
+          ifs.add(IfBlock.create(reattachPoint, cond, block));
+        }
       } else {
         IfElseNode ien = (IfElseNode) child;
         elseBlock = Optional.of(visitChildrenInNewScope(ien));
@@ -922,18 +929,24 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
 
         List<Branch> comparisons = new ArrayList<>();
         for (ExprRootNode caseExpr : caseNode.getExprList()) {
-          boolean isFirst = reattachPoint == null;
-          if (isFirst) {
-            reattachPoint = newLabel();
-          }
-          Expression compiledCase =
-              compareSoySwitchCaseEquals(
-                  switchVar,
-                  exprCompiler.compileSubExpression(
-                      caseExpr, getDetachState().createExpressionDetacher(reattachPoint)));
-
-          if (isFirst) {
-            compiledCase = compiledCase.labelStart(reattachPoint);
+          Expression compiledCase;
+          if (isFunctionBlock()) {
+            compiledCase =
+                compareSoySwitchCaseEquals(
+                    switchVar, exprCompiler.asBasicCompilerWithoutDetaches().compile(caseExpr));
+          } else {
+            boolean isFirst = reattachPoint == null;
+            if (isFirst) {
+              reattachPoint = newLabel();
+            }
+            compiledCase =
+                compareSoySwitchCaseEquals(
+                    switchVar,
+                    exprCompiler.compileSubExpression(
+                        caseExpr, getDetachState().createExpressionDetacher(reattachPoint)));
+            if (isFirst) {
+              compiledCase = compiledCase.labelStart(reattachPoint);
+            }
           }
           comparisons.add(Branch.ifTrue(compiledCase));
         }
@@ -1084,9 +1097,8 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
   }
 
   private SoyExpression compileRootExpression(ExprRootNode expr) {
-    DetachState detach = getNullableDetachState();
-    return detach != null
-        ? exprCompiler.compileRootExpression(expr, detach)
+    return detachState != null
+        ? exprCompiler.compileRootExpression(expr, detachState)
         : exprCompiler.asBasicCompilerWithoutDetaches().compile(expr);
   }
 
@@ -2212,11 +2224,7 @@ final class SoyNodeCompiler extends AbstractReturningSoyNodeVisitor<Statement> {
 
   @Override
   protected Statement visitEvalNode(EvalNode node) {
-    Label reattachPoint = newLabel();
-    ExpressionDetacher detacher = getDetachState().createExpressionDetacher(reattachPoint);
-    BasicExpressionCompiler basic = exprCompiler.asBasicCompiler(detacher);
-    SoyExpression value = basic.compile(node.getExpr());
-    return value.labelStart(reattachPoint).toStatement();
+    return compileRootExpression(node.getExpr()).toStatement();
   }
 
   @Override

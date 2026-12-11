@@ -17,18 +17,25 @@
 package com.google.template.soy.jbcsrc;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 import static com.google.template.soy.jbcsrc.TemplateTester.getDefaultContext;
 
 import com.google.common.base.Joiner;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Iterables;
 import com.google.protobuf.Descriptors.GenericDescriptor;
 import com.google.template.soy.data.LoggingAdvisingAppendable;
 import com.google.template.soy.data.LoggingAdvisingAppendable.BufferingAppendable;
+import com.google.template.soy.data.SoyValueProvider;
 import com.google.template.soy.data.internal.ParamStore;
 import com.google.template.soy.jbcsrc.TemplateTester.CompiledTemplateSubject;
+import com.google.template.soy.jbcsrc.api.RenderResult;
+import com.google.template.soy.jbcsrc.runtime.JbcSrcRuntime;
 import com.google.template.soy.jbcsrc.shared.CompiledTemplate;
 import com.google.template.soy.jbcsrc.shared.CompiledTemplates;
+import com.google.template.soy.jbcsrc.shared.SaveStateMetaFactory;
+import com.google.template.soy.jbcsrc.shared.StackFrame;
 import com.google.template.soy.testing.Example;
 import com.google.template.soy.testing.ExampleExtendable;
 import com.google.template.soy.testing.KvPair;
@@ -39,9 +46,17 @@ import com.google.template.soy.testing.SomeExtension;
 import com.google.template.soy.testing.SoyFileSetParserBuilder;
 import com.google.template.soy.testing3.Proto3Message;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 
 /**
  * Tests for {@code jbcsrc's} support for protocol buffers. Extracted into a separate test case to
@@ -50,6 +65,16 @@ import org.junit.runners.JUnit4;
 @RunWith(JUnit4.class)
 public final class ProtoSupportTest {
   private static final Joiner JOINER = Joiner.on('\n');
+
+  private static final String STACK_FRAME_INTERNAL_NAME = Type.getInternalName(StackFrame.class);
+  private static final String SAVE_STATE_META_FACTORY_INTERNAL_NAME =
+      Type.getInternalName(SaveStateMetaFactory.class);
+  private static final String JBCSRC_RUNTIME_INTERNAL_NAME =
+      Type.getInternalName(JbcSrcRuntime.class);
+  private static final String RENDER_RESULT_INTERNAL_NAME =
+      Type.getInternalName(RenderResult.class);
+  private static final String SOY_VALUE_PROVIDER_INTERNAL_NAME =
+      Type.getInternalName(SoyValueProvider.class);
 
   private static final GenericDescriptor[] descriptors = {
     Example.getDescriptor(),
@@ -94,6 +119,198 @@ public final class ProtoSupportTest {
             "{const M: Message = FLAG ? ExampleExtendable(someString: 'a') : KvPair() /}",
             "{template foo}{M == M}{/template}")
         .rendersAs("true");
+  }
+
+  @Test
+  public void testProtoInitRepeatedFieldInExternAutoimplAfterIf() {
+    CompiledTemplateSubject tester =
+        assertThatFileContent(
+            "{export extern createExample: (l: list<int>) => ExampleExtendable}",
+            "  {autoimpl}",
+            "    {if $l.length == 0}",
+            "      {return ExampleExtendable() /}",
+            "    {/if}",
+            "    {return ExampleExtendable(",
+            "        repeatedLongWithInt52JsTypeList: [$item + 1 for $item in $l]",
+            "    ) /}",
+            "  {/autoimpl}",
+            "{/extern}",
+            "{template foo}",
+            "  {@param l: list<int>}",
+            "  {let $p: createExample($l) /}",
+            "  {$p.getRepeatedLongWithInt52JsTypeList()[0]}{\\n}",
+            "  {$p.getRepeatedLongWithInt52JsTypeList()[1]}",
+            "{/template}");
+    tester.rendersAs(
+        JOINER.join("1001", "2001"), ImmutableMap.of("l", ImmutableList.of(1000, 2000)));
+    tester.rendersAs(
+        JOINER.join("undefined", "undefined"), ImmutableMap.of("l", ImmutableList.of()));
+    assertAutoImplHasNoDetaches(tester, "createExample");
+  }
+
+  @Test
+  public void testProtoInitRepeatedFieldInExternAutoimplInIfCondition() {
+    CompiledTemplateSubject tester =
+        assertThatFileContent(
+            "{export extern pickList: (a: list<int>, b: list<int>) => ExampleExtendable}",
+            "  {autoimpl}",
+            "    {if ExampleExtendable(repeatedLongWithInt52JsTypeList: $a)"
+                + ".getRepeatedLongWithInt52JsTypeList().length > 0}",
+            "      {return ExampleExtendable(repeatedLongWithInt52JsTypeList: $a) /}",
+            "    {elseif ExampleExtendable(repeatedLongWithInt52JsTypeList: $b)"
+                + ".getRepeatedLongWithInt52JsTypeList().length > 0}",
+            "      {return ExampleExtendable(repeatedLongWithInt52JsTypeList: $b) /}",
+            "    {else}",
+            "      {return ExampleExtendable() /}",
+            "    {/if}",
+            "  {/autoimpl}",
+            "{/extern}",
+            "{template foo}",
+            "  {@param a: list<int>}",
+            "  {@param b: list<int>}",
+            "  {let $p: pickList($a, $b) /}",
+            "  {$p.getRepeatedLongWithInt52JsTypeList()}",
+            "{/template}");
+    tester.rendersAs("1,2", ImmutableMap.of("a", ImmutableList.of(1, 2), "b", ImmutableList.of(3)));
+    tester.rendersAs("3,4", ImmutableMap.of("a", ImmutableList.of(), "b", ImmutableList.of(3, 4)));
+    tester.rendersAs("", ImmutableMap.of("a", ImmutableList.of(), "b", ImmutableList.of()));
+    assertAutoImplHasNoDetaches(tester, "pickList");
+  }
+
+  @Test
+  public void testProtoInitRepeatedFieldInExternAutoimplAfterNonLiteralSwitch() {
+    CompiledTemplateSubject tester =
+        assertThatFileContent(
+            "{export extern createExample: (x: int, y: int, l: list<int>) => ExampleExtendable}",
+            "  {autoimpl}",
+            "    {switch $x}",
+            "      {case $y,"
+                + " ExampleExtendable(repeatedLongWithInt52JsTypeList: $l)"
+                + ".getRepeatedLongWithInt52JsTypeList().length}",
+            "        {return ExampleExtendable(repeatedLongWithInt52JsTypeList: $l) /}",
+            "    {/switch}",
+            "    {return ExampleExtendable(",
+            "        repeatedLongWithInt52JsTypeList: [$item + 10 for $item in $l]",
+            "    ) /}",
+            "  {/autoimpl}",
+            "{/extern}",
+            "{template foo}",
+            "  {@param x: int}",
+            "  {@param y: int}",
+            "  {@param l: list<int>}",
+            "  {let $p: createExample($x, $y, $l) /}",
+            "  {$p.getRepeatedLongWithInt52JsTypeList()}",
+            "{/template}");
+    tester.rendersAs("5,6", ImmutableMap.of("x", 99, "y", 99, "l", ImmutableList.of(5, 6)));
+    tester.rendersAs("5,6", ImmutableMap.of("x", 2, "y", 99, "l", ImmutableList.of(5, 6)));
+    tester.rendersAs("15,16", ImmutableMap.of("x", 0, "y", 99, "l", ImmutableList.of(5, 6)));
+    assertAutoImplHasNoDetaches(tester, "createExample");
+  }
+
+  @Test
+  public void testProtoInitMapFieldInExternAutoimplAfterIfAndEval() {
+    CompiledTemplateSubject tester =
+        assertThatFileContent(
+            "{export extern createProtoMap: (includeExtra: bool, value: string) => ProtoMap}",
+            "  {autoimpl}",
+            "    {let $m: map() as mutable_map<string, string> /}",
+            "    {eval $m.set('a', $value)}",
+            "    {if $includeExtra}",
+            "      {eval $m.set('b', $value + '!')}",
+            "    {/if}",
+            "    {return ProtoMap(mapFieldMap: $m) /}",
+            "  {/autoimpl}",
+            "{/extern}",
+            "{template foo}",
+            "  {@param includeExtra: bool}",
+            "  {@param value: string}",
+            "  {let $p: createProtoMap($includeExtra, $value) /}",
+            "  {$p.getMapFieldMap().get('a')}:{$p.getMapFieldMap().get('b') ?? 'none'}",
+            "{/template}");
+    tester.rendersAs("hi:hi!", ImmutableMap.of("includeExtra", true, "value", "hi"));
+    tester.rendersAs("hi:none", ImmutableMap.of("includeExtra", false, "value", "hi"));
+    assertAutoImplHasNoDetaches(tester, "createProtoMap");
+  }
+
+  private static void assertAutoImplHasNoDetaches(
+      CompiledTemplateSubject subject, String methodName) {
+    int[] matchCount = {0};
+    List<String> violations = new ArrayList<>();
+    ClassVisitor visitor =
+        new ClassVisitor(Opcodes.ASM9) {
+          @Override
+          public MethodVisitor visitMethod(
+              int access, String name, String descriptor, String signature, String[] exceptions) {
+            if (!methodName.equals(name)) {
+              return null;
+            }
+            matchCount[0]++;
+            if (descriptor.contains(STACK_FRAME_INTERNAL_NAME)) {
+              violations.add("methodDescriptor " + name + descriptor);
+            }
+            return new MethodVisitor(Opcodes.ASM9) {
+              @Override
+              public void visitMethodInsn(
+                  int opcode,
+                  String owner,
+                  String insnName,
+                  String insnDescriptor,
+                  boolean isInterface) {
+                if (owner.contains(STACK_FRAME_INTERNAL_NAME)
+                    || insnDescriptor.contains(STACK_FRAME_INTERNAL_NAME)
+                    || (owner.equals(JBCSRC_RUNTIME_INTERNAL_NAME)
+                        && (insnName.equals("getListStatus") || insnName.equals("getMapStatus")))
+                    || (owner.equals(RENDER_RESULT_INTERNAL_NAME) && insnName.equals("isDone"))
+                    || (owner.equals(SOY_VALUE_PROVIDER_INTERNAL_NAME)
+                        && insnName.equals("status"))) {
+                  violations.add("method " + owner + "." + insnName + insnDescriptor);
+                }
+              }
+
+              @Override
+              public void visitInvokeDynamicInsn(
+                  String insnName,
+                  String insnDescriptor,
+                  Handle bootstrapMethodHandle,
+                  Object... bootstrapMethodArguments) {
+                if (bootstrapMethodHandle.getOwner().equals(SAVE_STATE_META_FACTORY_INTERNAL_NAME)
+                    || insnDescriptor.contains(STACK_FRAME_INTERNAL_NAME)) {
+                  violations.add(
+                      "invokedynamic "
+                          + insnName
+                          + insnDescriptor
+                          + " via "
+                          + bootstrapMethodHandle.getOwner()
+                          + "."
+                          + bootstrapMethodHandle.getName());
+                }
+              }
+
+              @Override
+              public void visitTypeInsn(int opcode, String type) {
+                if (type.contains(STACK_FRAME_INTERNAL_NAME)) {
+                  violations.add("type " + type);
+                }
+              }
+
+              @Override
+              public void visitFieldInsn(
+                  int opcode, String owner, String insnName, String insnDescriptor) {
+                if (owner.contains(STACK_FRAME_INTERNAL_NAME)
+                    || insnDescriptor.contains(STACK_FRAME_INTERNAL_NAME)) {
+                  violations.add("field " + owner + "." + insnName + ":" + insnDescriptor);
+                }
+              }
+            };
+          }
+        };
+    for (byte[] classBytes : subject.compiledClassBytes()) {
+      new ClassReader(classBytes).accept(visitor, /* parsingOptions= */ 0);
+    }
+    assertWithMessage("expected exactly one compiled method named %s", methodName)
+        .that(matchCount[0])
+        .isEqualTo(1);
+    assertWithMessage("unexpected detach bytecode in %s", methodName).that(violations).isEmpty();
   }
 
   private CompiledTemplateSubject assertThatTemplateBody(String... body) {
