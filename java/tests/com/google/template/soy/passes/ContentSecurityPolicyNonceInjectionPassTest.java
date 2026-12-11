@@ -562,6 +562,31 @@ public final class ContentSecurityPolicyNonceInjectionPassTest {
                         + " support."));
   }
 
+  @Test
+  public void testClosingDelimiterAtLineStart() {
+    assertInjected(
+        join(
+            "{template foo}\n",
+            "  {@param c: bool}\n",
+            DEFN,
+            DEFN_STYLE,
+            "<script src=\"app.js\"",
+            "{if $c} async{/if}",
+            NONCE + "></script>",
+            "<link rel=\"stylesheet\" href=\"app.css\"",
+            NONCE_STYLE + "/>\n",
+            "{/template}"),
+        join(
+            "{template foo}\n",
+            "  {@param c: bool}\n",
+            "<script src=\"app.js\"\n",
+            "  {if $c}async{/if}\n",
+            "></script>",
+            "<link rel=\"stylesheet\" href=\"app.css\"\n",
+            "/>\n",
+            "{/template}"));
+  }
+
   private static String join(String... lines) {
     return Joiner.on("").join(lines);
   }

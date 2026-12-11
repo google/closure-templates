@@ -140,15 +140,8 @@ public final class ContentSecurityPolicyNonceInjectionPass implements CompilerFi
             defns.put(nonceType, defn);
             template.addParam(defn);
           }
-          // this should point to the character immediately before the '>' or '/>' at the end of the
-          // open tag
-          SourceLocation insertionLocation =
-              openTag
-                  .getSourceLocation()
-                  .getEndPoint()
-                  .offsetCols(openTag.isSelfClosing() ? -2 : -1)
-                  .asLocation(openTag.getSourceLocation().getFilePath());
-          openTag.addChild(createCspInjection(insertionLocation, nodeIdGen, defn));
+          openTag.addChild(
+              createCspInjection(openTag.getSourceLocation().getEndLocation(), nodeIdGen, defn));
         }
       }
     }
