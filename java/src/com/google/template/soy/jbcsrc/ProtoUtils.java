@@ -92,11 +92,8 @@ import com.google.template.soy.jbcsrc.restricted.Statement;
 import com.google.template.soy.jbcsrc.restricted.TypeInfo;
 import com.google.template.soy.jbcsrc.runtime.JbcSrcRuntime;
 import com.google.template.soy.soytree.defn.TemplateStateVar;
-import com.google.template.soy.types.AbstractIterableType;
-import com.google.template.soy.types.AbstractMapType;
 import com.google.template.soy.types.BoolType;
 import com.google.template.soy.types.GbigintType;
-import com.google.template.soy.types.ListType;
 import com.google.template.soy.types.MapType;
 import com.google.template.soy.types.SoyProtoType;
 import com.google.template.soy.types.SoyType;
@@ -1111,10 +1108,11 @@ final class ProtoUtils {
 
     private Statement handleMapSetterNotNull(SoyExpression mapArg, FieldDescriptor field) {
       checkArgument(mapArg.isNonSoyNullish());
-      // Wait until all map values can be resolved. Since we don't box/unbox maps, directly call
-      // mapArg.asJavaMap() that converts SoyMapImpl to a Map<String, SoyValueProvider>.
+      // Wait until all map values can be resolved. Box first so non-map values cast to ? fail
+      // cleanly in asJavaMap() (no-op for already-boxed maps).
       Expression resolved =
-          detacher.resolveSoyValueProviderMap(mapArg.invoke(MethodRefs.SOY_VALUE_AS_JAVA_MAP));
+          detacher.resolveSoyValueProviderMap(
+              mapArg.box().invoke(MethodRefs.SOY_VALUE_AS_JAVA_MAP));
 
       // Enter new scope
       LocalVariableManager.Scope scope = varManager.enterScope();
@@ -1133,18 +1131,12 @@ final class ProtoUtils {
       // exitScope must be called after creating all the variables
       var scopeExit = scope.exitScopeMarker();
 
-      // Get type info of the map key/value
-      MapType mapType = mapArg.soyType().asType(MapType.class);
-      SoyType keyType = mapType.getKeyType();
-      SoyRuntimeType keyRuntimeType = SoyRuntimeType.getBoxedType(keyType);
-      SoyType valueType = mapType.getValueType();
-
       SoyExpression mapKey =
           SoyExpression.forSoyValue(
-              keyType,
+              UnknownType.getInstance(),
               mapEntry
                   .invoke(MethodRefs.MAP_ENTRY_GET_KEY)
-                  .checkedCast(keyRuntimeType.runtimeType())
+                  .checkedCast(BytecodeUtils.SOY_VALUE_TYPE)
                   // In ResolveExpressionTypesPass we already enforce that key is not nullable.  By
                   // asserting that it isn't we just get an NPE when we are wrong, which is what we
                   // want.
@@ -1154,9 +1146,9 @@ final class ProtoUtils {
       SoyExpression mapValue =
           // resolve() is safe since we called ExpressionDetacher at the very beginning
           // of this method
-          // (SomeType) ((SoyValueProvider) mapEntry.getValue()).resolve()
+          // ((SoyValueProvider) mapEntry.getValue()).resolve()
           SoyExpression.resolveSoyValueProvider(
-                  valueType,
+                  UnknownType.getInstance(),
                   mapEntry
                       .invoke(MethodRefs.MAP_ENTRY_GET_VALUE)
                       .checkedCast(SOY_VALUE_PROVIDER_TYPE))
@@ -1227,12 +1219,6 @@ final class ProtoUtils {
       }
 
       SoyExpression baseArg = compile(argNode);
-      // If the list arg is definitely an empty list/map, do nothing
-      SoyType soyType = baseArg.soyType().getEffectiveType();
-      if ((soyType instanceof AbstractIterableType && ((AbstractIterableType) soyType).isEmpty())
-          || (soyType instanceof AbstractMapType && ((AbstractMapType) soyType).isEmpty())) {
-        return Statement.NULL_STATEMENT;
-      }
       if (baseArg.isNonSoyNullish()) {
         return field.isMapField()
             ? handleMapSetterNotNull(baseArg, field)
@@ -1308,21 +1294,15 @@ final class ProtoUtils {
 
       // exitScope must be called after creating all the variables
       Label scopeExit = scope.exitScopeMarker();
-      // Expected type info of the list element
-      SoyType elementSoyType =
-          listArg.soyType() instanceof ListType
-              ? listArg.soyType().asType(ListType.class).getElementType()
-              : UnknownType.getInstance();
-      SoyRuntimeType elementType = SoyRuntimeType.getBoxedType(elementSoyType);
 
-      // Call list.get(i).resolveSoyValueProvider(), then cast to the expected subtype of SoyValue
+      // Call list.get(i).resolveSoyValueProvider()
       Expression getItem =
           list // list
               .invoke(MethodRefs.LIST_GET, index) // .get(i)
               .checkedCast(SOY_VALUE_PROVIDER_TYPE); // cast Object to SoyValueProvider
 
       SoyExpression soyValue =
-          SoyExpression.resolveSoyValueProvider(elementType.soyType(), getItem)
+          SoyExpression.resolveSoyValueProvider(UnknownType.getInstance(), getItem)
               // Set soyValue as a non-nullable, even though it is possible for templates to receive
               // lists with null elements. Lists with null elements will simply result in a
               // NullPointerException thrown in .handleNormalSetter() / .handleExtension().
