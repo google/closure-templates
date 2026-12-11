@@ -178,18 +178,23 @@ public final class CommandTagAttribute implements Copyable<CommandTagAttribute> 
     this.valueExprList = ExprRootNode.wrap(valueExprList);
   }
 
+  private CommandTagAttribute(CommandTagAttribute orig, CopyState copyState) {
+    this.key = orig.key;
+    this.quoteStyle = orig.quoteStyle;
+    this.sourceLocation = orig.sourceLocation;
+    this.valueLocation = orig.valueLocation;
+    this.value = orig.value;
+    this.valueExprList =
+        orig.valueExprList == null
+            ? null
+            : orig.valueExprList.stream()
+                .map(expr -> expr.copy(copyState))
+                .collect(toImmutableList());
+  }
+
   @Override
   public CommandTagAttribute copy(CopyState copyState) {
-    if (this.value == null) {
-      return new CommandTagAttribute(
-          key,
-          quoteStyle,
-          valueExprList.stream()
-              .map(expr -> expr.getRoot().copy(copyState))
-              .collect(toImmutableList()),
-          sourceLocation);
-    }
-    return new CommandTagAttribute(key, quoteStyle, value, valueLocation, sourceLocation);
+    return new CommandTagAttribute(this, copyState);
   }
 
   /** Returns the name. It is guaranteed to be a single identifier. */

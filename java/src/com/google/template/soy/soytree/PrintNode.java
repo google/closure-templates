@@ -201,6 +201,12 @@ public final class PrintNode extends AbstractParentCommandNode<PrintDirectiveNod
 
     SamenessKeyImpl(SamenessKeyImpl orig, CopyState copyState) {
       this.node = orig.node;
+      if (orig.node.getParent() == null && !copyState.hasMappedRef(orig.node)) {
+        // The PrintNode was detached from the AST (e.g. rewritten by RewriteShortFormCallsPass or
+        // OptimizationPass), so tree traversal will not visit it. Copy it once into copyState so
+        // listeners resolve cleanly and shared keys remain consistent.
+        var unused = orig.node.copy(copyState);
+      }
       copyState.registerRefListener(orig.node, newNode -> this.node = newNode);
     }
 

@@ -45,6 +45,8 @@ public abstract class LiteralTypeNode extends TypeNode {
 
   @Override
   public LiteralTypeNode copy(CopyState copyState) {
-    return LiteralTypeNode.create(literal().copy(copyState));
+    LiteralTypeNode copy = LiteralTypeNode.create(literal().copy(copyState));
+    copy.copyInternal(this);
+    return copy;
   }
 }

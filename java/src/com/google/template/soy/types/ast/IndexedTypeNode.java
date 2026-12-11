@@ -38,6 +38,9 @@ public abstract class IndexedTypeNode extends TypeNode {
 
   @Override
   public IndexedTypeNode copy(CopyState copyState) {
-    return create(sourceLocation(), type().copy(copyState), property().copy(copyState));
+    IndexedTypeNode copy =
+        create(sourceLocation(), type().copy(copyState), property().copy(copyState));
+    copy.copyInternal(this);
+    return copy;
   }
 }

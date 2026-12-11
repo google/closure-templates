@@ -21,6 +21,8 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.annotations.ForOverride;
 import com.google.template.soy.base.SourceLocation;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Collects errors during parsing. */
 public abstract class ErrorReporter {
@@ -101,6 +103,20 @@ public abstract class ErrorReporter {
 
   /** Copies the errors from one error reprorter to another one. */
   public abstract void copyTo(ErrorReporter other);
+
+  /** Copies reports not already present in {@code other} into {@code other}. */
+  public final void copyUniqueTo(ErrorReporter other) {
+    Set<SoyError> seen = new HashSet<>(other.getReports());
+    for (SoyError report : getReports()) {
+      if (seen.add(report)) {
+        if (report.isWarning()) {
+          other.warn(report.location(), report.errorKind(), report.getArgs().toArray());
+        } else {
+          other.report(report.location(), report.errorKind(), report.getArgs().toArray());
+        }
+      }
+    }
+  }
 
   /** Returns a new error report bound to {@code sourceLocation}. */
   public LocationBound bind(SourceLocation sourceLocation) {

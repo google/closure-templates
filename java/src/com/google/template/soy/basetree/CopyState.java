@@ -94,6 +94,12 @@ public final class CopyState {
     }
   }
 
+  /** Returns true if {@code oldObject} has already been remapped via {@link #updateRefs}. */
+  public boolean hasMappedRef(Object oldObject) {
+    Object mapping = mappings.get(oldObject);
+    return mapping != null && !(mapping instanceof Listener);
+  }
+
   /**
    * Asserts that there are no pending listeners.
    *

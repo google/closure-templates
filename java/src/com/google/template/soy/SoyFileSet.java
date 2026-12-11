@@ -37,6 +37,7 @@ import com.google.template.soy.base.SourceLogicalPath;
 import com.google.template.soy.base.internal.KytheMode;
 import com.google.template.soy.base.internal.SoyFileKind;
 import com.google.template.soy.base.internal.SoyFileSupplier;
+import com.google.template.soy.base.internal.TemplateContentKind.ElementContentKind;
 import com.google.template.soy.conformance.ValidatedConformanceConfig;
 import com.google.template.soy.css.CssRegistry;
 import com.google.template.soy.error.ErrorFormatter;
@@ -65,6 +66,7 @@ import com.google.template.soy.passes.CheckTemplateHeaderVarsPass;
 import com.google.template.soy.passes.ClearSoyDocStringsVisitor;
 import com.google.template.soy.passes.PassManager;
 import com.google.template.soy.passes.PassManager.AstRewrites;
+import com.google.template.soy.passes.PassManager.JsAndIdomSplitPoint;
 import com.google.template.soy.passes.PassManager.PassContinuationRule;
 import com.google.template.soy.passes.PluginResolver;
 import com.google.template.soy.passes.SoyConformancePass;
@@ -93,7 +95,10 @@ import com.google.template.soy.shared.restricted.SoyPrintDirective;
 import com.google.template.soy.soytree.CompilationUnit;
 import com.google.template.soy.soytree.CompilationUnitAndKind;
 import com.google.template.soy.soytree.FileSetMetadata;
+import com.google.template.soy.soytree.SoyFileNode;
 import com.google.template.soy.soytree.SoyFileSetNode;
+import com.google.template.soy.soytree.SoyTreeUtils;
+import com.google.template.soy.soytree.TemplateNode;
 import com.google.template.soy.tofu.SoyTofu;
 import com.google.template.soy.tofu.internal.BaseTofu;
 import com.google.template.soy.types.SoyTypeRegistry;
@@ -1129,6 +1134,139 @@ public final class SoyFileSet {
     });
   }
 
+  @AutoValue
+  abstract static class JsAndIdomResult {
+    static JsAndIdomResult create(List<String> jsOutputs, List<String> idomOutputs) {
+      return new AutoValue_SoyFileSet_JsAndIdomResult(jsOutputs, idomOutputs);
+    }
+
+    abstract List<String> jsOutputs();
+
+    abstract List<String> idomOutputs();
+  }
+
+  /**
+   * Compiles this Soy file set into both JS source code and Incremental DOM JS source code, sharing
+   * parsing and all backend-independent compiler passes.
+   */
+  JsAndIdomResult compileToJsAndIdomSrcInternal(
+      SoyJsSrcOptions jsSrcOptions, SoyIdomSrcOptions idomSrcOptions) {
+    return entryPoint(() -> {
+      PassManager prefixManager =
+          passManagerBuilder()
+              .allowUnknownJsGlobals()
+              .stopBeforeElementAttributePass()
+              .setTypeRegistry(typeRegistry)
+              .build();
+      ParseResult prefixResult = parse(prefixManager, typeRegistry);
+      SoyFileSetNode jsTree = prefixResult.fileSet();
+      if (errorReporter.hasErrors()) {
+        // Like standalone compiles, keep running passes after errors unless a pass stopped or
+        // files failed to parse (null deps), so later passes report their errors too.
+        FileSetMetadata deps = prefixManager.getDepsTemplateRegistry();
+        if (deps != null && !prefixManager.stoppedEarly()) {
+          var unused =
+              newSuffixPassManager(errorReporter, OutputTarget.JSSRC)
+                  .runPassesFrom(
+                      JsAndIdomSplitPoint.BEFORE_ELEMENT_ATTRIBUTES,
+                      jsTree,
+                      deps,
+                      /* fullMetadata= */ null);
+        }
+        throwIfErrorsPresent();
+      }
+      FileSetMetadata depMetadata = checkNotNull(prefixManager.getDepsTemplateRegistry());
+
+      JsAndIdomSplitPoint splitPoint;
+      FileSetMetadata sharedFullMetadata = null;
+      if (hasElementContentKindTemplate(jsTree)) {
+        splitPoint = JsAndIdomSplitPoint.BEFORE_ELEMENT_ATTRIBUTES;
+      } else {
+        PassManager midManager =
+            passManagerBuilder()
+                .validateJavaMethods(false)
+                .stopAfterIncrementalDomKeysPass()
+                .setTypeRegistry(typeRegistry)
+                .build();
+        var unusedMidResult =
+            midManager.runPassesFrom(
+                JsAndIdomSplitPoint.BEFORE_ELEMENT_ATTRIBUTES,
+                jsTree,
+                depMetadata,
+                /* fullMetadata= */ null);
+        // AutoescaperPass, just before the split, stops on errors, so nothing more is reported.
+        throwIfErrorsPresent();
+        splitPoint = JsAndIdomSplitPoint.AFTER_IDOM_KEYS;
+        sharedFullMetadata = checkNotNull(midManager.getFinalTemplateRegistry());
+      }
+
+      // Note: SoyFileNode copies reset ImportsContext. That is safe here because every pass that
+      // reads it (ImportsPass, ResolveExpressionTypesPass, etc.) runs before the split point.
+      SoyFileSetNode idomTree = SoyTreeUtils.cloneNode(jsTree);
+
+      ErrorReporter jsErrorReporter = ErrorReporter.create();
+      ErrorReporter idomErrorReporter = ErrorReporter.create();
+      List<String> jsOutputs = ImmutableList.of();
+      List<String> idomOutputs = ImmutableList.of();
+      try {
+        PassManager jsSuffixManager = newSuffixPassManager(jsErrorReporter, OutputTarget.JSSRC);
+        var unusedJsResult =
+            jsSuffixManager.runPassesFrom(splitPoint, jsTree, depMetadata, sharedFullMetadata);
+        if (!jsErrorReporter.hasErrors()) {
+          FileSetMetadata jsRegistry =
+              sharedFullMetadata != null
+                  ? sharedFullMetadata
+                  : checkNotNull(jsSuffixManager.getFinalTemplateRegistry());
+          jsOutputs =
+              new JsSrcMain(scopedData.enterable(), typeRegistry)
+                  .genJsSrc(
+                      jsTree, jsRegistry, jsSrcOptions, /* msgBundle= */ null, jsErrorReporter);
+        }
+
+        PassManager idomSuffixManager = newSuffixPassManager(idomErrorReporter, OutputTarget.IDOM);
+        var unusedIdomResult =
+            idomSuffixManager.runPassesFrom(splitPoint, idomTree, depMetadata, sharedFullMetadata);
+        if (!idomErrorReporter.hasErrors()) {
+          FileSetMetadata idomRegistry =
+              sharedFullMetadata != null
+                  ? sharedFullMetadata
+                  : checkNotNull(idomSuffixManager.getFinalTemplateRegistry());
+          idomOutputs =
+              new IdomSrcMain(scopedData.enterable(), typeRegistry)
+                  .genJsSrc(idomTree, idomRegistry, idomSrcOptions, idomErrorReporter);
+        }
+      } finally {
+        jsErrorReporter.copyUniqueTo(errorReporter);
+        idomErrorReporter.copyUniqueTo(errorReporter);
+      }
+      throwIfErrorsPresent();
+      return JsAndIdomResult.create(jsOutputs, idomOutputs);
+    });
+  }
+
+  /** Returns a pass manager matching the standalone JSSRC or IDOM compile after the prefix. */
+  private PassManager newSuffixPassManager(ErrorReporter reporter, OutputTarget target) {
+    return passManagerBuilder(reporter)
+        .setOutputTarget(target)
+        .desugarHtmlNodes(false)
+        .desugarIdomFeatures(target != OutputTarget.IDOM)
+        .addHtmlAttributesForLogging(false)
+        .validateJavaMethods(false)
+        .setTypeRegistry(typeRegistry)
+        .build();
+  }
+
+  private static boolean hasElementContentKindTemplate(SoyFileSetNode soyTree) {
+    for (SoyFileNode file : soyTree.getChildren()) {
+      for (TemplateNode template : file.getTemplates()) {
+        if (template.getTemplateContentKind() instanceof ElementContentKind) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /**
    * Compiles this Soy file set into Python source code files and writes these Python files to disk.
    *
@@ -1275,6 +1413,10 @@ public final class SoyFileSet {
   }
 
   private ParseResult parse(PassManager.Builder builder, SoyTypeRegistry typeRegistry) {
+    return parse(builder.setTypeRegistry(typeRegistry).build(), typeRegistry);
+  }
+
+  private ParseResult parse(PassManager passManager, SoyTypeRegistry typeRegistry) {
     return SoyFileSetParser.newBuilder()
         .setCache(cache)
         .setSoyFileSuppliers(soyFileSuppliers)
@@ -1282,7 +1424,7 @@ public final class SoyFileSet {
         .setCssRegistry(cssRegistry)
         .setToggleRegistry(toggleRegistry)
         .setTypeRegistry(typeRegistry)
-        .setPassManager(builder.setTypeRegistry(typeRegistry).build())
+        .setPassManager(passManager)
         .setErrorReporter(errorReporter)
         .build()
         .parse();
@@ -1293,6 +1435,10 @@ public final class SoyFileSet {
   }
 
   private PassManager.Builder passManagerBuilder() {
+    return passManagerBuilder(errorReporter);
+  }
+
+  private PassManager.Builder passManagerBuilder(ErrorReporter errorReporter) {
     return new PassManager.Builder()
         .setGeneralOptions(generalOptions)
         .optimize(optimize)
@@ -1303,10 +1449,14 @@ public final class SoyFileSet {
         .setErrorReporter(errorReporter)
         .setJavaPluginValidator(javaMethodChecker)
         .setConformanceConfig(conformanceConfig)
-        .setPluginResolver(buildPluginResolver());
+        .setPluginResolver(buildPluginResolver(errorReporter));
   }
 
   private PluginResolver buildPluginResolver() {
+    return buildPluginResolver(errorReporter);
+  }
+
+  private PluginResolver buildPluginResolver(ErrorReporter errorReporter) {
     return new PluginResolver(
         skipPluginValidation
             ? PluginResolver.Mode.ALLOW_UNDEFINED

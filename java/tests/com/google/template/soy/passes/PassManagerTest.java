@@ -19,16 +19,23 @@ package com.google.template.soy.passes;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Streams;
+import com.google.template.soy.base.internal.IdGenerator;
+import com.google.template.soy.base.internal.IncrementingIdGenerator;
 import com.google.template.soy.error.ErrorReporter;
 import com.google.template.soy.passes.PassManager.AstRewrites;
+import com.google.template.soy.passes.PassManager.JsAndIdomSplitPoint;
 import com.google.template.soy.passes.PassManager.PassContinuationRule;
 import com.google.template.soy.shared.SoyGeneralOptions;
 import com.google.template.soy.shared.internal.SoyCompilerContext.OutputTarget;
+import com.google.template.soy.soytree.Metadata;
+import com.google.template.soy.soytree.SoyFileNode;
+import com.google.template.soy.soytree.SoyFileSetNode;
 import com.google.template.soy.types.SoyTypeRegistryBuilder;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -90,6 +97,88 @@ public final class PassManagerTest {
             .build();
 
     assertThat(names(manager.passes)).doesNotContain("ResolvePlugins");
+  }
+
+  @Test
+  public void testJsAndIdomSharedPrefixInvariant() {
+    PassManager jsManager =
+        builder()
+            .setOutputTarget(OutputTarget.JSSRC)
+            .allowUnknownJsGlobals()
+            .desugarHtmlNodes(false)
+            .addHtmlAttributesForLogging(false)
+            .validateJavaMethods(false)
+            .build();
+    PassManager idomManager =
+        builder()
+            .setOutputTarget(OutputTarget.IDOM)
+            .allowUnknownJsGlobals()
+            .desugarHtmlNodes(false)
+            .desugarIdomFeatures(false)
+            .addHtmlAttributesForLogging(false)
+            .validateJavaMethods(false)
+            .build();
+
+    ImmutableList<Class<?>> jsClasses =
+        jsManager.passes.stream().map(Object::getClass).collect(toImmutableList());
+    ImmutableList<Class<?>> idomClasses =
+        idomManager.passes.stream().map(Object::getClass).collect(toImmutableList());
+
+    int rewriteElementAttrIdx = jsClasses.indexOf(RewriteElementAttributePass.class);
+    int idomKeysIdx = jsClasses.indexOf(IncrementalDomKeysPass.class);
+    assertThat(rewriteElementAttrIdx).isAtLeast(0);
+    assertThat(idomKeysIdx).isGreaterThan(rewriteElementAttrIdx);
+    // Every pass up through IncrementalDomKeysPass must match in class and order.
+    assertThat(jsClasses.subList(0, idomKeysIdx + 1))
+        .containsExactlyElementsIn(idomClasses.subList(0, idomKeysIdx + 1))
+        .inOrder();
+
+    // No TopologicallyOrdered pass may appear at or after RewriteElementAttributePass.
+    for (PassManager m : ImmutableList.of(jsManager, idomManager)) {
+      for (int i = rewriteElementAttrIdx; i < m.passes.size(); i++) {
+        assertThat(m.passes.get(i)).isNotInstanceOf(CompilerFileSetPass.TopologicallyOrdered.class);
+      }
+    }
+  }
+
+  private static final class DummyTopologicallyOrderedPass
+      implements CompilerFileSetPass.TopologicallyOrdered {
+    @Override
+    public Result run(ImmutableList<SoyFileNode> sourceFiles, IdGenerator idGenerator) {
+      return Result.CONTINUE;
+    }
+  }
+
+  @Test
+  public void testRunPassesFrom_invalidStatesThrow() {
+    SoyFileSetNode emptyTree = new SoyFileSetNode(new IncrementingIdGenerator());
+    PassManager missingMarker = builder().stopBeforeElementAttributePass().build();
+    var missing =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                missingMarker.runPassesFrom(
+                    JsAndIdomSplitPoint.BEFORE_ELEMENT_ATTRIBUTES,
+                    emptyTree,
+                    Metadata.EMPTY_FILESET,
+                    null));
+    assertThat(missing).hasMessageThat().contains("RewriteElementAttributePass not found");
+
+    PassManager withTopo =
+        builder()
+            .stopAfterIncrementalDomKeysPass()
+            .build()
+            .withAppendedPassForTesting(new DummyTopologicallyOrderedPass());
+    var topo =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                withTopo.runPassesFrom(
+                    JsAndIdomSplitPoint.AFTER_IDOM_KEYS,
+                    emptyTree,
+                    Metadata.EMPTY_FILESET,
+                    Metadata.EMPTY_FILESET));
+    assertThat(topo).hasMessageThat().contains("TopologicallyOrdered");
   }
 
   @Test

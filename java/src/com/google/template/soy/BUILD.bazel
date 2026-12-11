@@ -241,6 +241,21 @@ java_library(
 )
 
 java_library(
+    name = "soy_to_js_and_idom_src_compiler",
+    srcs = ["SoyToJsAndIdomSrcCompiler.java"],
+    deps = [
+        ":cache",
+        ":per_input_output_files",
+        ":soy",
+        ":soy_cmdline",
+        "//java/src/com/google/template/soy/idomsrc:options",
+        "//java/src/com/google/template/soy/jssrc",
+        "@maven//:args4j_args4j",
+        "@maven//:com_google_guava_guava",
+    ],
+)
+
+java_library(
     name = "soy_to_js_src_compiler",
     srcs = ["SoyToJsSrcCompiler.java"],
     deps = [
