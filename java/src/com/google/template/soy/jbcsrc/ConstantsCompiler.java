@@ -38,7 +38,7 @@ import com.google.template.soy.jbcsrc.restricted.Statement;
 import com.google.template.soy.jbcsrc.restricted.TypeInfo;
 import com.google.template.soy.jbcsrc.shared.Names;
 import com.google.template.soy.soytree.ConstNode;
-import com.google.template.soy.soytree.PartialFileSetMetadata;
+import com.google.template.soy.soytree.FileSetMetadata;
 import com.google.template.soy.soytree.SoyFileNode;
 import com.google.template.soy.soytree.defn.TemplateParam;
 import com.google.template.soy.types.SoyType;
@@ -68,14 +68,14 @@ public final class ConstantsCompiler {
   private final FieldManager fields;
   private final SoyClassWriter writer;
   private final JavaSourceFunctionCompiler javaSourceFunctionCompiler;
-  private final PartialFileSetMetadata fileSetMetadata;
+  private final FileSetMetadata fileSetMetadata;
 
   ConstantsCompiler(
       ConstNode constant,
       SoyClassWriter writer,
       FieldManager fields,
       JavaSourceFunctionCompiler javaSourceFunctionCompiler,
-      PartialFileSetMetadata fileSetMetadata) {
+      FileSetMetadata fileSetMetadata) {
     this.constant = constant;
     this.fields = fields;
     this.writer = writer;
