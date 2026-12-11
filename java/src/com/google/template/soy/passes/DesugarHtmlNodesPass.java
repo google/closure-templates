@@ -54,6 +54,7 @@ import com.google.template.soy.soytree.SoyNode.StandaloneNode;
 import com.google.template.soy.soytree.SwitchNode;
 import com.google.template.soy.soytree.TemplateNode;
 import com.google.template.soy.types.StringType;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -223,12 +224,12 @@ public final class DesugarHtmlNodesPass implements CompilerFileSetPass {
                   == BuiltinFunction.FLUSH_PENDING_LOGGING_ATTRIBUTES) {
             isFlushPendingLoggingAttribute = true;
           } else {
-          PrintDirectiveNode whitespaceDirectiveNode =
-              PrintDirectiveNode.createSyntheticNode(
-                  idGenerator.genId(),
-                  Identifier.create("|whitespaceHtmlAttributes", node.getSourceLocation()),
-                  node.getSourceLocation());
-          whitespaceDirectiveNode.setPrintDirective(whitespaceDirective);
+            PrintDirectiveNode whitespaceDirectiveNode =
+                PrintDirectiveNode.createSyntheticNode(
+                    idGenerator.genId(),
+                    Identifier.create("|whitespaceHtmlAttributes", node.getSourceLocation()),
+                    node.getSourceLocation());
+            whitespaceDirectiveNode.setPrintDirective(whitespaceDirective);
             printNode.addChild(whitespaceDirectiveNode);
           }
         } else if (first instanceof CallNode typed) {
@@ -361,24 +362,41 @@ public final class DesugarHtmlNodesPass implements CompilerFileSetPass {
 
     // extracted as a helper method to capture the type variable
     private <C extends SoyNode> void doVisitChildren(ParentSoyNode<C> parent) {
-      for (int i = 0; i < parent.numChildren(); i++) {
+      List<C> newChildren = null;
+      int numChildren = parent.numChildren();
+      for (int i = 0; i < numChildren; i++) {
         C child = parent.getChild(i);
         visit(child);
         if (replacements.isPresent()) {
+          if (newChildren == null) {
+            newChildren = new ArrayList<>(numChildren);
+            for (int j = 0; j < i; j++) {
+              newChildren.add(parent.getChild(j));
+            }
+          }
+          // Detach children of the replaced node in O(k) so adopting them into parent skips
+          // linear ArrayList.remove scans in MixinParentNode.tryRemoveFromOldParent.
+          if (child instanceof ParentSoyNode<?> parentChild) {
+            parentChild.clearChildren();
+          }
           // Note: if {@code replacements} is empty, the child node is simply removed. This happens
           // for example if the child node is synthetic and was auto-injected during
           // StrictHtmlValidationPass.
-          parent.removeChild(i);
           // safe because every replacement always replaces a standalone node with other standalone
           // nodes.
           @SuppressWarnings("unchecked")
           List<? extends C> typedReplacements = (List<? extends C>) replacements.get();
-          parent.addChildren(i, typedReplacements);
-          i += replacements.get().size() - 1;
+          newChildren.addAll(typedReplacements);
           replacements = Optional.empty();
+        } else if (newChildren != null) {
+          newChildren.add(child);
         }
       }
       checkState(!replacements.isPresent());
+      if (newChildren != null) {
+        parent.clearChildren();
+        parent.addChildren(newChildren);
+      }
     }
   }
 }

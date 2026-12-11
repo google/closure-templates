@@ -104,6 +104,20 @@ public final class DesugarHtmlNodesPassTest {
         .isEqualTo("{let $t : 1 /}{if $t}hello{else}world{/if}");
   }
 
+  @Test
+  public void testLargeTemplateWithManyHtmlTags() {
+    StringBuilder input = new StringBuilder();
+    for (int i = 0; i < 1000; i++) {
+      input
+          .append("<div class='c")
+          .append(i)
+          .append("' data-x=1><span>")
+          .append(i)
+          .append("</span></div>");
+    }
+    assertNoOp(input.toString());
+  }
+
   private static StringSubject assertRewrite(String input) {
     return assertThat(runPass(input));
   }
