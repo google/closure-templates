@@ -17,6 +17,7 @@
 package com.google.template.soy.jbcsrc;
 
 import static com.google.common.base.Preconditions.checkArgument;
+import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.RENDER_RESULT_TYPE;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.STACK_FRAME_TYPE;
 import static com.google.template.soy.jbcsrc.restricted.BytecodeUtils.newLabel;
@@ -190,8 +191,8 @@ final class DetachState implements ExpressionDetacher.Factory {
   int disabledCount;
 
   DetachState(TemplateVariableManager variables, LocalVariable stackFrameVar) {
-    this.variables = variables;
-    this.stackFrameVar = stackFrameVar;
+    this.variables = checkNotNull(variables);
+    this.stackFrameVar = checkNotNull(stackFrameVar);
   }
 
   boolean hasDetaches() {
