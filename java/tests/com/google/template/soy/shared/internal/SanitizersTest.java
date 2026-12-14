@@ -240,8 +240,12 @@ public class SanitizersTest {
   public void testFilterHtmlElementName() {
     assertThat(Sanitizers.filterHtmlElementName("h1")).isEqualTo("h1");
     assertThat(Sanitizers.filterHtmlElementName(StringData.forValue("h1"))).isEqualTo("h1");
+    assertThat(Sanitizers.filterHtmlElementName("metadata")).isEqualTo("metadata");
+    assertThat(Sanitizers.filterHtmlElementName("meta-data")).isEqualTo("meta-data");
     assertThat(Sanitizers.filterHtmlElementName("script")).isEqualTo("zSoyz");
     assertThat(Sanitizers.filterHtmlElementName("style")).isEqualTo("zSoyz");
+    assertThat(Sanitizers.filterHtmlElementName("meta")).isEqualTo("zSoyz");
+    assertThat(Sanitizers.filterHtmlElementName("META")).isEqualTo("zSoyz");
     assertThat(Sanitizers.filterHtmlElementName("SCRIPT")).isEqualTo("zSoyz");
     assertThat(Sanitizers.filterHtmlElementName("><script>alert('foo')</script"))
         .isEqualTo("zSoyz");

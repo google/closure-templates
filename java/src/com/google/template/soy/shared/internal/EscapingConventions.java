@@ -1405,7 +1405,7 @@ public final class EscapingConventions {
           /* valueFilter= */ Pattern.compile(
               "^"
                   // Disallow special element names.
-                  + "(?!base|iframe|link|noframes|noscript|object|script|style|textarea|title|xmp)"
+                  + "(?!base|iframe|link|meta\\z|noframes|noscript|object|script|style|textarea|title|xmp)"
                   + "[a-z0-9_$:-]*\\z",
               Pattern.CASE_INSENSITIVE));
     }
