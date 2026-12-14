@@ -133,11 +133,11 @@ import com.google.template.soy.shared.restricted.SoyJavaFunction;
 import com.google.template.soy.shared.restricted.SoyMethod;
 import com.google.template.soy.shared.restricted.SoySourceFunctionMethod;
 import com.google.template.soy.soytree.ConstNode;
+import com.google.template.soy.soytree.FileMetadata;
 import com.google.template.soy.soytree.FileMetadata.Extern;
 import com.google.template.soy.soytree.FileMetadata.Extern.JavaImpl;
+import com.google.template.soy.soytree.FileSetMetadata;
 import com.google.template.soy.soytree.JavaImplNode;
-import com.google.template.soy.soytree.PartialFileMetadata;
-import com.google.template.soy.soytree.PartialFileSetMetadata;
 import com.google.template.soy.soytree.SoyFileNode;
 import com.google.template.soy.soytree.SoyNode;
 import com.google.template.soy.soytree.defn.LocalVar;
@@ -213,7 +213,7 @@ final class ExpressionCompiler {
         TemplateParameterLookup parameters,
         LocalVariableManager varManager,
         JavaSourceFunctionCompiler sourceFunctionCompiler,
-        PartialFileSetMetadata fileSetMetadata,
+        FileSetMetadata fileSetMetadata,
         ExpressionDetacher detacher) {
       this.compilerVisitor =
           new CompilerVisitor(
@@ -258,7 +258,7 @@ final class ExpressionCompiler {
       TemplateParameterLookup parameters,
       LocalVariableManager varManager,
       JavaSourceFunctionCompiler sourceFunctionCompiler,
-      PartialFileSetMetadata fileSetMetadata) {
+      FileSetMetadata fileSetMetadata) {
     return new ExpressionCompiler(
         context, analysis, parameters, varManager, sourceFunctionCompiler, fileSetMetadata);
   }
@@ -268,7 +268,7 @@ final class ExpressionCompiler {
       TemplateAnalysis analysis,
       LocalVariableManager varManager,
       JavaSourceFunctionCompiler sourceFunctionCompiler,
-      PartialFileSetMetadata fileSetMetadata) {
+      FileSetMetadata fileSetMetadata) {
     return new BasicExpressionCompiler(
         new CompilerVisitor(
             context,
@@ -293,7 +293,7 @@ final class ExpressionCompiler {
       TemplateParameterLookup parameters,
       LocalVariableManager varManager,
       JavaSourceFunctionCompiler sourceFunctionCompiler,
-      PartialFileSetMetadata fileSetMetadata,
+      FileSetMetadata fileSetMetadata,
       ExpressionDetacher detacher) {
     return new BasicExpressionCompiler(
         context,
@@ -318,7 +318,7 @@ final class ExpressionCompiler {
   private final TemplateParameterLookup parameters;
   private final LocalVariableManager varManager;
   private final JavaSourceFunctionCompiler sourceFunctionCompiler;
-  private final PartialFileSetMetadata fileSetMetadata;
+  private final FileSetMetadata fileSetMetadata;
 
   private ExpressionCompiler(
       SoyNode context,
@@ -326,7 +326,7 @@ final class ExpressionCompiler {
       TemplateParameterLookup parameters,
       LocalVariableManager varManager,
       JavaSourceFunctionCompiler sourceFunctionCompiler,
-      PartialFileSetMetadata fileSetMetadata) {
+      FileSetMetadata fileSetMetadata) {
     this.context = context;
     this.analysis = analysis;
     this.parameters = checkNotNull(parameters);
@@ -422,7 +422,7 @@ final class ExpressionCompiler {
     private final TemplateParameterLookup parameters;
     private final LocalVariableManager varManager;
     private final JavaSourceFunctionCompiler sourceFunctionCompiler;
-    private final PartialFileSetMetadata fileSetMetadata;
+    private final FileSetMetadata fileSetMetadata;
     private final boolean isConstantContext;
     private final ExpressionToSoyValueProviderCompiler svpCompiler;
 
@@ -433,7 +433,7 @@ final class ExpressionCompiler {
         LocalVariableManager varManager,
         ExpressionDetacher detacher,
         JavaSourceFunctionCompiler sourceFunctionCompiler,
-        PartialFileSetMetadata fileSetMetadata,
+        FileSetMetadata fileSetMetadata,
         boolean isConstantContext) {
       this.context = checkNotNull(context);
       this.analysis = analysis;
@@ -1452,8 +1452,7 @@ final class ExpressionCompiler {
 
     @Override
     SoyExpression visitSymbolVar(VarRefNode varRef, SymbolVar symbolVar) {
-      PartialFileMetadata owningFile =
-          fileSetMetadata.getPartialFile(symbolVar.getSourceFilePath());
+      FileMetadata owningFile = fileSetMetadata.getFile(symbolVar.getSourceFilePath());
       String namespace = owningFile.getNamespace();
       TypeInfo typeInfo = TypeInfo.createClass(Names.javaClassNameFromSoyNamespace(namespace));
       Expression renderContext = parameters.getRenderContext();
@@ -1493,8 +1492,16 @@ final class ExpressionCompiler {
         return SoyExpression.forRuntimeType(
             ConstantsCompiler.getConstantRuntimeType(symbolVar.type()), constExpression);
       } else if (symbolVar.getSymbolKind() == SymbolKind.EXTERN) {
+        // Imported externs go through FileMetadata.Extern so DEPS hashes the raw FunctionTypeP
+        // before fromProto; local externs may be private (excluded from FileMetadata.getExterns).
+        String externMethodName =
+            symbolVar.isImported()
+                ? ExternMethodNames.forExtern(
+                    Iterables.getOnlyElement(owningFile.getExterns(symbolVar.getSymbol())))
+                : ExternMethodNames.forExtern(
+                    symbolVar.getSymbol(), (FunctionType) symbolVar.type());
         return SoyExpression.forSoyValue(
-            varRef.getType(), getFunctionValue(namespace, symbolVar.getSymbol()));
+            varRef.getType(), getFunctionValue(namespace, externMethodName));
       } else {
         throw new IllegalArgumentException("" + symbolVar.getSymbolKind());
       }
@@ -2189,7 +2196,7 @@ final class ExpressionCompiler {
         linkStatically = true;
         externOwner = null;
       } else {
-        PartialFileMetadata owningFile = fileSetMetadata.getPartialFile(path);
+        FileMetadata owningFile = fileSetMetadata.getFile(path);
         String namespace = owningFile.getNamespace();
         externOwner = TypeInfo.createClass(Names.javaClassNameFromSoyNamespace(namespace));
         linkStatically = hasJavaImpl && owningFile.getSoyFileKind() == SoyFileKind.SRC;
@@ -2257,9 +2264,7 @@ final class ExpressionCompiler {
       Expression externCall;
       if (linkStatically) {
         if (autoJava) {
-          Method asmMethod =
-              ExternCompiler.buildMemberMethod(
-                  extern.getName(), functionType, requiresRenderContext, extern.isJavaAsync());
+          Method asmMethod = ExternCompiler.buildMemberMethod(extern, requiresRenderContext);
           MethodRef ref =
               MethodRef.createStaticMethod(externOwner, asmMethod, MethodPureness.NON_PURE);
           externCall = ref.invoke(args);
@@ -2281,9 +2286,7 @@ final class ExpressionCompiler {
         // classloader fallback.
         // To support those, we always need to pass the render context even when not otherwise
         // required, so that we can dynamically resolve the target.
-        Method asmMethod =
-            ExternCompiler.buildMemberMethod(
-                extern.getName(), functionType, requiresRenderContext, extern.isJavaAsync());
+        Method asmMethod = ExternCompiler.buildMemberMethod(extern, requiresRenderContext);
         externCall =
             new Expression(soyReturnType.runtimeType()) {
               @Override

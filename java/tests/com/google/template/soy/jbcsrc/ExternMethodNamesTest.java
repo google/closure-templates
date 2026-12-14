@@ -128,6 +128,28 @@ public final class ExternMethodNamesTest {
   }
 
   @Test
+  public void buildMemberMethod_usesDisambiguatedExternName() {
+    FunctionType fn =
+        FunctionType.of(
+            ImmutableList.of(Parameter.of("x", StringType.getInstance())), BoolType.getInstance());
+    Extern astExtern = astExtern("myExtern", fn);
+
+    assertThat(ExternCompiler.buildMemberMethod(astExtern, false).getName())
+        .isEqualTo(ExternMethodNames.forExtern("myExtern", fn));
+
+    // Header-backed DEPS externs must hash their raw FunctionTypeP even when fromProto collapses
+    // a union containing a missing transitive NamedType.
+    NamedType missingTransitive =
+        NamedType.create("Transitive", "ns.transitive", StringType.getInstance());
+    FunctionType srcFn = fn(UnionType.of(missingTransitive, UndefinedType.getInstance()));
+    Extern depsExtern = depsExternWithoutTransitiveHeaders("myExtern", srcFn);
+
+    assertThat(depsExtern.getSignature()).isNotEqualTo(srcFn);
+    assertThat(ExternCompiler.buildMemberMethod(depsExtern, false).getName())
+        .isEqualTo(ExternMethodNames.forExtern("myExtern", srcFn));
+  }
+
+  @Test
   public void forExtern_distinguishesCollidingSameArityTypes() {
     // Undefinable distinct protos (both erase to SoyValue when nullish is boxed).
     FunctionType protoA = fn(UnionType.of(EMBEDDED_PROTO, UndefinedType.getInstance()));

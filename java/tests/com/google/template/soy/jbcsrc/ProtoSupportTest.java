@@ -241,7 +241,7 @@ public final class ProtoSupportTest {
           @Override
           public MethodVisitor visitMethod(
               int access, String name, String descriptor, String signature, String[] exceptions) {
-            if (!methodName.equals(name)) {
+            if (!name.startsWith(methodName + "$")) {
               return null;
             }
             matchCount[0]++;
