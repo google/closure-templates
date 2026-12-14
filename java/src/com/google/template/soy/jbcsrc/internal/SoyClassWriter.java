@@ -26,12 +26,15 @@ import com.google.template.soy.jbcsrc.restricted.Flags;
 import com.google.template.soy.jbcsrc.restricted.TypeInfo;
 import com.google.template.soy.jbcsrc.shared.Names;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.objectweb.asm.ClassTooLargeException;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodTooLargeException;
+import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.util.CheckClassAdapter;
@@ -99,6 +102,7 @@ public final class SoyClassWriter extends ClassVisitor {
 
   private final Writer writer;
   private final TypeInfo typeInfo;
+  private final Set<String> seenMethods = new HashSet<>();
   private int numFields;
 
   private SoyClassWriter(Writer writer, Builder builder) {
@@ -145,6 +149,21 @@ public final class SoyClassWriter extends ClassVisitor {
       int access, String name, String desc, String signature, Object value) {
     numFields++;
     return super.visitField(access, name, desc, signature, value);
+  }
+
+  @Override
+  public MethodVisitor visitMethod(
+      int access, String name, String descriptor, String signature, String[] exceptions) {
+    // ASM's ClassWriter does not reject duplicate (name, descriptor) methods, which otherwise fail
+    // lazily with ClassFormatError at JVM classload time. '/' is illegal in JVM method names, so
+    // name + "/" + descriptor is an unambiguous key.
+    if (!seenMethods.add(name + "/" + descriptor)) {
+      throw new VerifyException(
+          String.format(
+              "Duplicate method %s%s in generated class %s",
+              name, descriptor, typeInfo.className()));
+    }
+    return super.visitMethod(access, name, descriptor, signature, exceptions);
   }
 
   /** Returns the bytecode of the class that was build with this class writer. */
