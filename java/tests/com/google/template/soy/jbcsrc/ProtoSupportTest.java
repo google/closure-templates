@@ -232,6 +232,133 @@ public final class ProtoSupportTest {
     assertAutoImplHasNoDetaches(tester, "createProtoMap");
   }
 
+  @Test
+  public void testProtoInitRepeatedFieldFromPushedMutableListInExternAutoimpl() {
+    CompiledTemplateSubject tester =
+        assertThatFileContent(
+            "{export extern createExample: (l: list<int>) => ExampleExtendable}",
+            "  {autoimpl}",
+            "    {let $items: [] as mutable_list<int> /}",
+            "    {for $item in $l}",
+            "      {eval $items.push($item + 1)}",
+            "    {/for}",
+            "    {return ExampleExtendable(repeatedLongWithInt52JsTypeList: $items) /}",
+            "  {/autoimpl}",
+            "{/extern}",
+            "{template foo}",
+            "  {@param l: list<int>}",
+            "  {let $p: createExample($l) /}",
+            "  {$p.getRepeatedLongWithInt52JsTypeList().length}"
+                + ":{$p.getRepeatedLongWithInt52JsTypeList()}",
+            "{/template}");
+    tester.rendersAs("2:1001,2001", ImmutableMap.of("l", ImmutableList.of(1000, 2000)));
+    tester.rendersAs("0:", ImmutableMap.of("l", ImmutableList.of()));
+  }
+
+  @Test
+  public void testProtoInitMapFieldFromReassignedEmptyMapInExternAutoimpl() {
+    CompiledTemplateSubject tester =
+        assertThatFileContent(
+            "{const EMPTY_MAP = map() /}",
+            "{export extern createProtoMap:"
+                + " (useParam: bool, paramMap: map<string, string>) => ProtoMap}",
+            "  {autoimpl}",
+            "    {let $m: EMPTY_MAP as map<string, string> /}",
+            "    {if $useParam}",
+            "      {assign $m = $paramMap /}",
+            "    {/if}",
+            "    {return ProtoMap(mapFieldMap: $m) /}",
+            "  {/autoimpl}",
+            "{/extern}",
+            "{template foo}",
+            "  {@param useParam: bool}",
+            "  {@param paramMap: map<string, string>}",
+            "  {let $p: createProtoMap($useParam, $paramMap) /}",
+            "  {$p.getMapFieldMap().get('k') ?? 'empty'}",
+            "{/template}");
+    tester.rendersAs("v", ImmutableMap.of("useParam", true, "paramMap", ImmutableMap.of("k", "v")));
+    tester.rendersAs(
+        "empty", ImmutableMap.of("useParam", false, "paramMap", ImmutableMap.of("k", "v")));
+  }
+
+  @Test
+  public void testProtoInitRepeatedFieldFromReassignedEmptyListInExternAutoimpl() {
+    CompiledTemplateSubject tester =
+        assertThatFileContent(
+            "{const EMPTY_LIST = [] /}",
+            "{export extern createExample:"
+                + " (useParam: bool, paramList: list<int>) => ExampleExtendable}",
+            "  {autoimpl}",
+            "    {let $l: EMPTY_LIST as list<int> /}",
+            "    {if $useParam}",
+            "      {assign $l = $paramList /}",
+            "    {/if}",
+            "    {return ExampleExtendable(repeatedLongWithInt52JsTypeList: $l) /}",
+            "  {/autoimpl}",
+            "{/extern}",
+            "{template foo}",
+            "  {@param useParam: bool}",
+            "  {@param paramList: list<int>}",
+            "  {let $p: createExample($useParam, $paramList) /}",
+            "  {$p.getRepeatedLongWithInt52JsTypeList().length}"
+                + ":{$p.getRepeatedLongWithInt52JsTypeList()}",
+            "{/template}");
+    tester.rendersAs(
+        "2:10,20", ImmutableMap.of("useParam", true, "paramList", ImmutableList.of(10, 20)));
+    tester.rendersAs(
+        "0:", ImmutableMap.of("useParam", false, "paramList", ImmutableList.of(10, 20)));
+  }
+
+  @Test
+  public void testProtoInitMapFieldFromMapOfPushedUncastMutableListInExternAutoimpl() {
+    CompiledTemplateSubject tester =
+        assertThatFileContent(
+            "{export extern createProtoMap:"
+                + " (include: bool, key: string, value: string) => ProtoMap}",
+            "  {autoimpl}",
+            "    {let $entries: [] /}",
+            "    {if $include}",
+            "      {eval $entries.push(record(key: $key, value: $value))}",
+            "    {/if}",
+            "    {return ProtoMap(mapFieldMap: map($entries)) /}",
+            "  {/autoimpl}",
+            "{/extern}",
+            "{template foo}",
+            "  {@param include: bool}",
+            "  {@param key: string}",
+            "  {@param value: string}",
+            "  {let $p: createProtoMap($include, $key, $value) /}",
+            "  {$p.getMapFieldMap().get($key) ?? 'empty'}",
+            "{/template}");
+    tester.rendersAs("v", ImmutableMap.of("include", true, "key", "k", "value", "v"));
+    tester.rendersAs("empty", ImmutableMap.of("include", false, "key", "k", "value", "v"));
+  }
+
+  @Test
+  public void
+      testProtoInitRepeatedFieldFromEmptyListTernaryWithUncastMutableListInExternAutoimpl() {
+    CompiledTemplateSubject tester =
+        assertThatFileContent(
+            "{const EMPTY_LIST = [] /}",
+            "{export extern createExample: (useEmpty: bool, value: int) => ExampleExtendable}",
+            "  {autoimpl}",
+            "    {let $items: [] /}",
+            "    {eval $items.push($value)}",
+            "    {return ExampleExtendable("
+                + "repeatedLongWithInt52JsTypeList: $useEmpty ? EMPTY_LIST : $items) /}",
+            "  {/autoimpl}",
+            "{/extern}",
+            "{template foo}",
+            "  {@param useEmpty: bool}",
+            "  {@param value: int}",
+            "  {let $p: createExample($useEmpty, $value) /}",
+            "  {$p.getRepeatedLongWithInt52JsTypeList().length}"
+                + ":{$p.getRepeatedLongWithInt52JsTypeList()}",
+            "{/template}");
+    tester.rendersAs("1:42", ImmutableMap.of("useEmpty", false, "value", 42));
+    tester.rendersAs("0:", ImmutableMap.of("useEmpty", true, "value", 42));
+  }
+
   private static void assertAutoImplHasNoDetaches(
       CompiledTemplateSubject subject, String methodName) {
     int[] matchCount = {0};
