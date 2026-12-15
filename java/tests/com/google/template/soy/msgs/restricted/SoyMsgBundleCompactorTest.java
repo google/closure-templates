@@ -238,6 +238,39 @@ public class SoyMsgBundleCompactorTest {
   }
 
   @Test
+  public void testPluralWithDifferentOffsetsNotEqualOrInterned() {
+    ImmutableList<SoyMsgPart.Case<SoyMsgPluralCaseSpec>> cases =
+        ImmutableList.of(
+            SoyMsgPart.Case.create(
+                SoyMsgPluralCaseSpec.forType(SoyMsgPluralCaseSpec.Type.OTHER),
+                ImmutableList.of(SoyMsgRawTextPart.of("other"))));
+    SoyMsg msgOffset0 =
+        SoyMsg.builder()
+            .setId(1)
+            .setLocaleString(LOCALE_XX)
+            .setIsPlrselMsg(true)
+            .setParts(ImmutableList.of(new SoyMsgPluralPart("count", 0, cases)))
+            .build();
+    SoyMsg msgOffset1 =
+        SoyMsg.builder()
+            .setId(2)
+            .setLocaleString(LOCALE_XX)
+            .setIsPlrselMsg(true)
+            .setParts(ImmutableList.of(new SoyMsgPluralPart("count", 1, cases)))
+            .build();
+
+    SoyMsgBundleCompactor compactor = new SoyMsgBundleCompactor();
+    SoyMsgBundle compacted =
+        compactor.compact(
+            new SoyMsgBundleImpl(LOCALE_XX, ImmutableList.of(msgOffset0, msgOffset1)));
+    SoyMsgRawParts parts0 = getMsgParts(compacted, 1);
+    SoyMsgRawParts parts1 = getMsgParts(compacted, 2);
+
+    assertThat(parts0).isNotEqualTo(parts1);
+    assertThat(parts0).isNotSameInstanceAs(parts1);
+  }
+
+  @Test
   public void testGrammaticalGender() {
     assertThat(xxMsgBundle.getMsgPartsForRendering(81, GrammaticalGender.UNSPECIFIED))
         .isEqualTo(SoyMsgRawParts.of("Other message 81"));

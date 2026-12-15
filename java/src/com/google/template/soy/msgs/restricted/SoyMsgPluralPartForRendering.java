@@ -188,6 +188,7 @@ public final class SoyMsgPluralPartForRendering extends SoyMsgRawParts {
     }
     SoyMsgPluralPartForRendering otherPlural = (SoyMsgPluralPartForRendering) other;
     return pluralVarName.equals(otherPlural.pluralVarName)
+        && offset == otherPlural.offset
         && otherCases.equals(otherPlural.otherCases)
         && explicitCases.equals(otherPlural.explicitCases)
         && nonExplicitCases.equals(otherPlural.nonExplicitCases);
