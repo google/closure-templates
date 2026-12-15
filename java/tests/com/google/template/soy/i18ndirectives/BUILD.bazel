@@ -26,6 +26,7 @@ java_library(
     name = "tests",
     srcs = glob(["*.java"]),
     deps = [
+        "//java/src/com/google/template/soy/data",
         "//java/src/com/google/template/soy/error:error_reporter",
         "//java/src/com/google/template/soy/i18ndirectives",
         "@maven//:com_google_code_findbugs_jsr305",

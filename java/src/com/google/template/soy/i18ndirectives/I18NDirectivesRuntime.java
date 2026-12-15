@@ -30,12 +30,34 @@ import com.ibm.icu.text.CompactDecimalFormat.CompactStyle;
 import com.ibm.icu.text.NumberFormat;
 import com.ibm.icu.text.RuleBasedCollator;
 import com.ibm.icu.util.ULocale;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 /** Java implementations of the i18n directives. */
 public final class I18NDirectivesRuntime {
+  // Creating an ICU NumberFormat is far more expensive than using one, so each thread keeps its
+  // most recently used formats. NumberFormat is not thread-safe, hence one cache per thread.
+  private static final int MAX_FORMAT_CACHE_SIZE = 64;
+  private static final ThreadLocal<Map<NumberFormatKey, NumberFormat>> NUMBER_FORMAT_CACHE =
+      ThreadLocal.withInitial(() ->
+          new LinkedHashMap<>(16, 0.75f, /* accessOrder= */ true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<NumberFormatKey, NumberFormat> eldest) {
+              return size() > MAX_FORMAT_CACHE_SIZE;
+            }
+          });
+
+  // Components may be null. Not annotated @Nullable: AppReduce rejects declaration annotations on
+  // record components.
+  private record NumberFormatKey(
+      ULocale uLocale,
+      String formatType,
+      String numbersKeyword,
+      Integer minFractionDigits,
+      Integer maxFractionDigits) {}
 
   private I18NDirectivesRuntime() {}
 
@@ -132,50 +154,59 @@ public final class I18NDirectivesRuntime {
       @Nullable String numbersKeyword,
       @Nullable Integer minFractionDigits,
       @Nullable Integer maxFractionDigits) {
-    // Specifically ignore the "native" anti-pattern keyword to use the locale's
-    // default numbering system, while allowing explicit keywords (e.g. "latn")
-    // to pass through to ICU.
-    // TODO(b/553007603): Improve handling of "native" in ICU number formatting.
-    if (numbersKeyword != null && !numbersKeyword.equals("native")) {
-      uLocale = uLocale.setKeywordValue("numbers", numbersKeyword);
-    }
-    NumberFormat numberFormat;
-    switch (formatType) {
-      case "decimal":
-        numberFormat = NumberFormat.getInstance(uLocale);
-        break;
-      case "percent":
-        numberFormat = NumberFormat.getPercentInstance(uLocale);
-        break;
-      case "currency":
-        numberFormat = NumberFormat.getCurrencyInstance(uLocale);
-        break;
-      case "scientific":
-        numberFormat = NumberFormat.getScientificInstance(uLocale);
-        break;
-      case "compact_short":
-        numberFormat = CompactDecimalFormat.getInstance(uLocale, CompactStyle.SHORT);
-        break;
-      case "compact_long":
-        numberFormat = CompactDecimalFormat.getInstance(uLocale, CompactStyle.LONG);
-        break;
-      default:
-        throw new IllegalArgumentException(
-            "First argument to formatNum must be "
-                + "constant, and one of: 'decimal', 'currency', 'percent', 'scientific', "
-                + "'compact_short', or 'compact_long'.");
-    }
+    Map<NumberFormatKey, NumberFormat> cache = NUMBER_FORMAT_CACHE.get();
+    NumberFormatKey key =
+        new NumberFormatKey(
+            uLocale, formatType, numbersKeyword, minFractionDigits, maxFractionDigits);
+    NumberFormat numberFormat = uLocale != null ? cache.get(key) : null;
+    if (numberFormat == null) {
+      // Specifically ignore the "native" anti-pattern keyword to use the locale's
+      // default numbering system, while allowing explicit keywords (e.g. "latn")
+      // to pass through to ICU.
+      // TODO(b/553007603): Improve handling of "native" in ICU number formatting.
+      if (numbersKeyword != null && !numbersKeyword.equals("native")) {
+        uLocale = uLocale.setKeywordValue("numbers", numbersKeyword);
+      }
+      switch (formatType) {
+        case "decimal":
+          numberFormat = NumberFormat.getInstance(uLocale);
+          break;
+        case "percent":
+          numberFormat = NumberFormat.getPercentInstance(uLocale);
+          break;
+        case "currency":
+          numberFormat = NumberFormat.getCurrencyInstance(uLocale);
+          break;
+        case "scientific":
+          numberFormat = NumberFormat.getScientificInstance(uLocale);
+          break;
+        case "compact_short":
+          numberFormat = CompactDecimalFormat.getInstance(uLocale, CompactStyle.SHORT);
+          break;
+        case "compact_long":
+          numberFormat = CompactDecimalFormat.getInstance(uLocale, CompactStyle.LONG);
+          break;
+        default:
+          throw new IllegalArgumentException(
+              "First argument to formatNum must be "
+                  + "constant, and one of: 'decimal', 'currency', 'percent', 'scientific', "
+                  + "'compact_short', or 'compact_long'.");
+      }
 
-    if (minFractionDigits != null || maxFractionDigits != null) {
-      if (maxFractionDigits == null) {
-        maxFractionDigits = minFractionDigits;
+      if (minFractionDigits != null || maxFractionDigits != null) {
+        if (maxFractionDigits == null) {
+          maxFractionDigits = minFractionDigits;
+        }
+        if (minFractionDigits != null) {
+          numberFormat.setMinimumFractionDigits(minFractionDigits);
+        }
+        numberFormat.setMaximumFractionDigits(maxFractionDigits);
+      } else if (numberFormat instanceof CompactDecimalFormat) {
+        ((CompactDecimalFormat) numberFormat).setMaximumSignificantDigits(3);
       }
-      if (minFractionDigits != null) {
-        numberFormat.setMinimumFractionDigits(minFractionDigits);
+      if (uLocale != null) {
+        cache.put(key, numberFormat);
       }
-      numberFormat.setMaximumFractionDigits(maxFractionDigits);
-    } else if (numberFormat instanceof CompactDecimalFormat) {
-      ((CompactDecimalFormat) numberFormat).setMaximumSignificantDigits(3);
     }
 
     // Negative zero is not a human-readable concept. Oddly, ICU4J does not handle this
