@@ -88,9 +88,14 @@ final class AppendableExpression extends Expression {
     return concat(asList(statements));
   }
 
+  // Cap fused append chains to avoid O(N^2) Function.andThen composition and deep doGen recursion
+  // on very large templates with thousands of adjacent appendable operations.
+  private static final int MAX_FUSED_CHAIN_LENGTH = 64;
+
   static Statement concat(List<Statement> statements) {
     List<Statement> output = new ArrayList<>();
     AppendableStatement prev = null;
+    int chainLength = 0;
     for (Statement maybeConcat : statements) {
       for (Statement stmt : maybeConcat.asStatements()) {
         if (stmt.equals(Statement.NULL_STATEMENT)) {
@@ -100,21 +105,25 @@ final class AppendableExpression extends Expression {
           var appendableStmt = (AppendableStatement) stmt;
           if (prev == null) {
             prev = appendableStmt;
+            chainLength = 1;
             continue;
           }
           var prevExpession = prev.expression;
           var expr = appendableStmt.expression;
-          if (prevExpession.delegate == expr.delegate) {
+          if (prevExpession.delegate == expr.delegate && chainLength < MAX_FUSED_CHAIN_LENGTH) {
             // Fuse the two append operations together.
             prev = new AppendableStatement(prevExpession.withNewDelegate(expr.op));
+            chainLength++;
             continue;
           }
           output.add(prev);
           prev = appendableStmt;
+          chainLength = 1;
         } else {
           if (prev != null) {
             output.add(prev);
             prev = null;
+            chainLength = 0;
           }
           output.add(stmt);
         }
