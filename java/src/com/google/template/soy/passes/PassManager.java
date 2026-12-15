@@ -92,6 +92,22 @@ public final class PassManager {
     STOP_AFTER_PASS,
   }
 
+  /** Split points for sharing front-end passes across combined JSSRC and IDOM compilations. */
+  public enum JsAndIdomSplitPoint {
+    /** Fork before {@link RewriteElementAttributePass} (when element templates are present). */
+    BEFORE_ELEMENT_ATTRIBUTES(RewriteElementAttributePass.class, /* inclusive= */ true),
+    /** Fork after {@link IncrementalDomKeysPass} (when no element templates are present). */
+    AFTER_IDOM_KEYS(IncrementalDomKeysPass.class, /* inclusive= */ false);
+
+    final Class<? extends CompilerFileSetPass> markerPass;
+    final boolean inclusive;
+
+    JsAndIdomSplitPoint(Class<? extends CompilerFileSetPass> markerPass, boolean inclusive) {
+      this.markerPass = markerPass;
+      this.inclusive = inclusive;
+    }
+  }
+
   /** State used for inter-pass communication, without modifying the AST. */
   private static class AccumulatedState {
     private FileSetMetadata fileSetMetadataFromDeps;
@@ -115,6 +131,7 @@ public final class PassManager {
   @VisibleForTesting final ImmutableList<CompilerFilePass> parsePasses;
   @VisibleForTesting final ImmutableList<CompilerFileSetPass> passes;
   private final AccumulatedState accumulatedState;
+  private boolean stoppedEarly;
 
   private PassManager(
       ImmutableList<CompilerFilePass> parsePasses,
@@ -124,6 +141,14 @@ public final class PassManager {
     this.passes = passes;
     this.accumulatedState = accumulatedState;
     checkOrdering();
+  }
+
+  @VisibleForTesting
+  PassManager withAppendedPassForTesting(CompilerFileSetPass pass) {
+    return new PassManager(
+        parsePasses,
+        ImmutableList.<CompilerFileSetPass>builder().addAll(passes).add(pass).build(),
+        accumulatedState);
   }
 
   public void runParsePasses(SoyFileNode file, IdGenerator nodeIdGen) {
@@ -152,10 +177,60 @@ public final class PassManager {
         sourceFilesThisPass = accumulatedState.topologicallyOrderedFiles;
       }
       if (pass.run(sourceFilesThisPass, idGenerator) == Result.STOP) {
+        stoppedEarly = true;
         return Result.STOP;
       }
     }
     return Result.CONTINUE;
+  }
+
+  /**
+   * Runs the suffix of passes starting at {@code splitPoint}, reusing {@code depMetadata} and (when
+   * {@link FinalizeTemplateRegistryPass} already ran in the shared prefix) {@code fullMetadata}.
+   */
+  public Result runPassesFrom(
+      JsAndIdomSplitPoint splitPoint,
+      SoyFileSetNode soyTree,
+      FileSetMetadata depMetadata,
+      @Nullable FileSetMetadata fullMetadata) {
+    accumulatedState.fileSetMetadataFromDeps = depMetadata;
+    accumulatedState.fileSetMetadataFull = fullMetadata;
+
+    int startIndex = -1;
+    for (int i = 0; i < passes.size(); i++) {
+      if (passes.get(i).getClass().equals(splitPoint.markerPass)) {
+        startIndex = splitPoint.inclusive ? i : i + 1;
+        break;
+      }
+    }
+    Preconditions.checkState(
+        startIndex != -1,
+        "Marker pass %s not found in PassManager",
+        splitPoint.markerPass.getSimpleName());
+
+    ImmutableList<SoyFileNode> sourceFiles = ImmutableList.copyOf(soyTree.getChildren());
+    IdGenerator idGenerator = soyTree.getNodeIdGenerator();
+    for (int i = startIndex; i < passes.size(); i++) {
+      CompilerFileSetPass pass = passes.get(i);
+      Preconditions.checkState(
+          !(pass instanceof TopologicallyOrdered),
+          "Cannot resume before TopologicallyOrdered pass %s",
+          pass.name());
+      if (pass.run(sourceFiles, idGenerator) == Result.STOP) {
+        return Result.STOP;
+      }
+    }
+    return Result.CONTINUE;
+  }
+
+  /** Whether {@link #runPasses} stopped early because a pass returned {@link Result#STOP}. */
+  public boolean stoppedEarly() {
+    return stoppedEarly;
+  }
+
+  @Nullable
+  public FileSetMetadata getDepsTemplateRegistry() {
+    return accumulatedState.fileSetMetadataFromDeps;
   }
 
   @Nullable
@@ -517,6 +592,20 @@ public final class PassManager {
       checkNotNull(rule);
       Preconditions.checkState(passContinuationRegistry.put(pass, rule) == null);
       return this;
+    }
+
+    /** Stops compilation immediately before {@link RewriteElementAttributePass}. */
+    @CanIgnoreReturnValue
+    public Builder stopBeforeElementAttributePass() {
+      return addPassContinuationRule(
+          RewriteElementAttributePass.class, PassContinuationRule.STOP_BEFORE_PASS);
+    }
+
+    /** Stops compilation immediately after {@link IncrementalDomKeysPass}. */
+    @CanIgnoreReturnValue
+    public Builder stopAfterIncrementalDomKeysPass() {
+      return addPassContinuationRule(
+          IncrementalDomKeysPass.class, PassContinuationRule.STOP_AFTER_PASS);
     }
 
     public PassManager build() {
