@@ -50,6 +50,7 @@ java_library(
         "//java/src/com/google/template/soy/soytree",
         "//java/src/com/google/template/soy/testing:soy_file_set_parser_builder",
         "@maven//:com_google_guava_guava",
+        "@maven//:com_google_guava_guava_testlib",
         "@maven//:com_google_truth_truth",
         "@maven//:junit_junit",
     ],

@@ -16,11 +16,14 @@
 
 package com.google.template.soy.shared.internal;
 
+import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static org.junit.Assert.assertEquals;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.testing.TestLogHandler;
 import com.google.template.soy.data.Dir;
 import com.google.template.soy.data.SanitizedContent;
 import com.google.template.soy.data.SanitizedContent.ContentKind;
@@ -34,6 +37,7 @@ import com.google.template.soy.data.restricted.StringData;
 import com.google.template.soy.shared.internal.TagWhitelist.OptionalSafeTag;
 import java.util.EnumSet;
 import java.util.logging.Level;
+import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -864,5 +868,53 @@ public class SanitizersTest {
     // near miss
     assertThat(Sanitizers.filterHtmlScriptPhrasingData("< < <!- -")).isEqualTo("< < <!- -");
     assertThat(Sanitizers.filterHtmlScriptPhrasingData("< < <scrip- -")).isEqualTo("< < <scrip- -");
+  }
+
+  @Test
+  public void testBadValueLogsDoNotIncludeInputValue() {
+    Logger sanitizersLogger = Logger.getLogger(Sanitizers.class.getName());
+    Level previousLevel = sanitizersLogger.getLevel();
+    TestLogHandler handler = new TestLogHandler();
+    String secret = "sensitive_user_token";
+    try {
+      sanitizersLogger.setLevel(Level.WARNING);
+      sanitizersLogger.addHandler(handler);
+
+      Object unused = Sanitizers.filterNormalizeUri("javascript:" + secret);
+      unused = Sanitizers.filterNormalizeMediaUri("javascript:" + secret);
+      unused = Sanitizers.filterTrustedResourceUri("https://example.com/" + secret);
+      unused = Sanitizers.filterHtmlScriptPhrasingData("</script>" + secret);
+      unused = Sanitizers.filterImageDataUri("https://example.com/" + secret);
+      unused = Sanitizers.filterSipUri("https://example.com/" + secret);
+      unused = Sanitizers.filterSmsUri("https://example.com/" + secret);
+      unused = Sanitizers.filterTelUri("https://example.com/" + secret);
+      unused = Sanitizers.filterHtmlAttributes("<" + secret + ">");
+      unused = Sanitizers.filterHtmlElementName("<" + secret + ">");
+      unused = Sanitizers.filterCspNonceValue("<" + secret + ">");
+    } finally {
+      sanitizersLogger.removeHandler(handler);
+      sanitizersLogger.setLevel(previousLevel);
+    }
+
+    ImmutableList<String> warningMessages =
+        handler.getStoredLogRecords().stream()
+            .filter(record -> record.getLevel().intValue() >= Level.WARNING.intValue())
+            .map(LogRecord::getMessage)
+            .collect(toImmutableList());
+    assertThat(warningMessages)
+        .containsExactly(
+            "|filterNormalizeUri received bad value",
+            "|filterNormalizeMediaUri received bad value",
+            "|filterTrustedResourceUri received bad value",
+            "|filterHtmlScriptPhrasingData received bad value. Cannot contain a script tag, an"
+                + " html comment, or end with a prefix of either",
+            "|filterImageDataUri received bad value",
+            "|filterSipUri received bad value",
+            "|filterSmsUri received bad value",
+            "|filterTelUri received bad value",
+            "|filterHtmlAttributes received bad value",
+            "|filterHtmlElementName received bad value",
+            "|filterCspNonceValue received bad value")
+        .inOrder();
   }
 }
