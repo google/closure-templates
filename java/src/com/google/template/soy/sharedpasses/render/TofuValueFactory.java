@@ -254,32 +254,44 @@ class TofuValueFactory extends JavaValueFactory {
     if (produceRawTofuValues && object != null) {
       return TofuJavaValue.forRaw(object);
     }
-    if (object instanceof SoyValue) {
-      return TofuJavaValue.forSoyValue((SoyValue) object, fnSourceLocation);
-    }
-    if (returnType != null && object != null) {
-      SoyType nonNullish = SoyTypes.tryExcludeNullish(returnType.getEffectiveType());
-      if (MapType.ANY_MAP.isAssignableFromStrict(nonNullish) && object instanceof Map<?, ?> map) {
-        // When Soy sees a map, it defaults to thinking it's a legacy_object_map, which only allow
-        // string keys. We know that's not the case here (because the Soy return type of the extern
-        // is "map") so mark this as a "map" and not a "legacy_object_map".
-        object = SoyValueConverter.markAsSoyMap(map);
-      } else if (ListType.ANY_LIST.isAssignableFromStrict(nonNullish)
-          && object instanceof Iterable<?> iterable
-          && !(object instanceof List)) {
-        object = Lists.newArrayList(iterable);
-      } else if (SetType.ANY_SET.isAssignableFromStrict(nonNullish)
-          && object instanceof Iterable<?> iterable
-          && !(object instanceof Set)) {
-        object = Sets.newLinkedHashSet(iterable);
+    // Use the extern's declared return type (not any wider call-site type from a function pointer)
+    // to match jbcsrc's wrapper conversion.
+    SoyType declaredReturnType = externSig != null ? externSig.getReturnType() : returnType;
+    SoyType effectiveReturnType =
+        declaredReturnType != null ? declaredReturnType.getEffectiveType() : null;
+    boolean javaNullAsUndefined =
+        effectiveReturnType != null
+            && SoyTypes.isUndefinable(effectiveReturnType)
+            && !SoyTypes.isNullable(effectiveReturnType);
+    SoyValue result;
+    if (object instanceof SoyValue soyValue) {
+      result = soyValue;
+    } else {
+      if (effectiveReturnType != null && object != null) {
+        SoyType nonNullish = SoyTypes.tryExcludeNullish(effectiveReturnType);
+        if (MapType.ANY_MAP.isAssignableFromStrict(nonNullish) && object instanceof Map<?, ?> map) {
+          // When Soy sees a map, it defaults to thinking it's a legacy_object_map, which only allow
+          // string keys. We know that's not the case here (because the Soy return type of the
+          // extern is "map") so mark this as a "map" and not a "legacy_object_map".
+          object = SoyValueConverter.markAsSoyMap(map);
+        } else if (ListType.ANY_LIST.isAssignableFromStrict(nonNullish)
+            && object instanceof Iterable<?> iterable
+            && !(object instanceof List)) {
+          object = Lists.newArrayList(iterable);
+        } else if (SetType.ANY_SET.isAssignableFromStrict(nonNullish)
+            && object instanceof Iterable<?> iterable
+            && !(object instanceof Set)) {
+          object = Sets.newLinkedHashSet(iterable);
+        }
+      }
+      try {
+        result = SoyValueConverter.INSTANCE.convert(object).resolve();
+      } catch (SoyDataException e) {
+        throw RenderException.create("Invalid return value from `" + method + "`", e);
       }
     }
-    try {
-      return TofuJavaValue.forSoyValue(
-          SoyValueConverter.INSTANCE.convert(object).resolve(), fnSourceLocation);
-    } catch (SoyDataException e) {
-      throw RenderException.create("Invalid return value from `" + method + "`", e);
-    }
+    return TofuJavaValue.forSoyValue(
+        javaNullAsUndefined ? result.nullishToUndefined() : result, fnSourceLocation);
   }
 
   private static Method toMethod(MethodSignature methodSig) {

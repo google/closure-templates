@@ -41,6 +41,7 @@ import com.google.protobuf.Message;
 import com.google.protobuf.ProtocolMessageEnum;
 import com.google.template.soy.data.SanitizedContent;
 import com.google.template.soy.data.SanitizedContents;
+import com.google.template.soy.data.SoyFutureValueProvider;
 import com.google.template.soy.data.SoyMap;
 import com.google.template.soy.data.SoyValue;
 import com.google.template.soy.data.SoyValueConverter;
@@ -52,6 +53,7 @@ import com.google.template.soy.data.internal.SetImpl;
 import com.google.template.soy.data.restricted.GbigintData;
 import com.google.template.soy.data.restricted.NullData;
 import com.google.template.soy.data.restricted.NumberData;
+import com.google.template.soy.data.restricted.UndefinedData;
 import com.google.template.soy.jbcsrc.restricted.MethodRef;
 import com.google.template.soy.plugin.java.SharedExternRuntime;
 import java.lang.reflect.Method;
@@ -61,6 +63,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Future;
 import java.util.stream.Collector;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -80,6 +83,9 @@ public final class JbcSrcExternRuntime {
   public static final MethodRef CONVERT_OBJECT_TO_SOY_VALUE_PROVIDER =
       create("convertObjectToSoyValueProvider", Object.class);
 
+  public static final MethodRef CONVERT_FUTURE_TO_SOY_VALUE_PROVIDER_NULL_AS_UNDEFINED =
+      create("convertFutureToSoyValueProviderNullAsUndefined", Future.class);
+
   @Keep
   @Nonnull
   public static SoyValue convertObjectToSoyValue(Object o) {
@@ -90,6 +96,17 @@ public final class JbcSrcExternRuntime {
   @Nonnull
   public static SoyValueProvider convertObjectToSoyValueProvider(Object o) {
     return SoyValueConverter.INSTANCE.convert(o);
+  }
+
+  @Keep
+  @Nonnull
+  public static SoyValueProvider convertFutureToSoyValueProviderNullAsUndefined(
+      @Nullable Future<?> future) {
+    if (future == null) {
+      return UndefinedData.INSTANCE;
+    }
+    return new SoyFutureValueProvider(
+        future, o -> SoyValueConverter.INSTANCE.convert(o).resolve().nullishToUndefined());
   }
 
   public static final MethodRef CONVERT_SAFE_HTML_PROTO_TO_SOY_VALUE_PROVIDER =

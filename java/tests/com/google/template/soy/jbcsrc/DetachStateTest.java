@@ -635,6 +635,42 @@ public final class DetachStateTest {
   }
 
   @Test
+  public void testAsyncExternUndefinableNull() throws IOException {
+    CompiledTemplates templates =
+        TemplateTester.compileFile(
+            "{namespace ns}",
+            "{extern futureReturn: () => string|undefined}",
+            "  {javaimpl class='" + ExternRuntime.class.getName() + "'",
+            "    method='futureMessage' params='' type='instance'",
+            "    return='com.google.common.util.concurrent.ListenableFuture<java.lang.String>' /}",
+            "{/extern}",
+            "{template c}",
+            "  <span>{futureReturn() === undefined ? 'undef' : 'other'}</span>",
+            "{/template}");
+
+    CompiledTemplate template = templates.getTemplate("ns.c");
+
+    SettableFuture<String> pending = SettableFuture.create();
+    ExternRuntime runtime = new ExternRuntime(pending);
+
+    RenderContext context =
+        getDefaultContext(templates).toBuilder()
+            .withPluginInstances(
+                PluginInstances.of(ImmutableMap.of(ExternRuntime.class.getName(), () -> runtime)))
+            .build();
+
+    BufferingAppendable output = LoggingAdvisingAppendable.buffering();
+    TemplateRenderer renderer =
+        frame -> template.render(frame, ParamStore.EMPTY_INSTANCE, output, context);
+    var result = renderer.render();
+    assertThat(result.asRenderResult()).isEqualTo(RenderResult.continueAfter(pending));
+    assertThat(output.toString()).isEqualTo("<span>");
+    pending.set(null);
+    assertThat(renderer.render(result)).isNull();
+    assertThat(output.toString()).isEqualTo("<span>undef</span>");
+  }
+
+  @Test
   public void testIf_withDetach() throws IOException {
     CompiledTemplates templates =
         TemplateTester.compileFile(

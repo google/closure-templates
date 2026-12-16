@@ -579,14 +579,32 @@ public final class ExternCompiler {
   /** Adapts the return value of the extern Java implementation to the expected Soy value. */
   static Expression adaptReturnType(SoyType soyReturnType, Expression externCall) {
     SoyType effectiveReturnType = soyReturnType.getEffectiveType();
+    boolean javaNullAsUndefined =
+        SoyTypes.isUndefinable(effectiveReturnType) && !SoyTypes.isNullable(effectiveReturnType);
     SoyType nonNullish = SoyTypes.tryExcludeNullish(effectiveReturnType);
     Type externType = externCall.resultType();
     Type exprType = getRuntimeType(soyReturnType).runtimeType();
 
     if (BytecodeUtils.isDefinitelyAssignableFrom(BytecodeUtils.FUTURE_TYPE, externType)) {
-      return JbcSrcExternRuntime.CONVERT_OBJECT_TO_SOY_VALUE_PROVIDER.invoke(externCall);
+      return (javaNullAsUndefined
+              ? JbcSrcExternRuntime.CONVERT_FUTURE_TO_SOY_VALUE_PROVIDER_NULL_AS_UNDEFINED
+              : JbcSrcExternRuntime.CONVERT_OBJECT_TO_SOY_VALUE_PROVIDER)
+          .invoke(externCall);
     }
 
+    Expression adapted =
+        adaptNonFutureReturnType(effectiveReturnType, nonNullish, externType, exprType, externCall);
+    return javaNullAsUndefined
+        ? adapted.invoke(MethodRefs.SOY_VALUE_NULLISH_TO_UNDEFINED)
+        : adapted;
+  }
+
+  private static Expression adaptNonFutureReturnType(
+      SoyType effectiveReturnType,
+      SoyType nonNullish,
+      Type externType,
+      Type exprType,
+      Expression externCall) {
     if (externType.equals(BytecodeUtils.OBJECT.type())
         || externType.equals(BytecodeUtils.NUMBER_TYPE)) {
       checkState(!MapType.ANY_MAP.isAssignableFromStrict(nonNullish));
