@@ -32,6 +32,7 @@ import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 import com.google.template.soy.base.internal.SanitizedContentKind;
+import com.google.template.soy.data.SanitizedContent;
 import com.google.template.soy.exprtree.AbstractLocalVarDefn;
 import com.google.template.soy.exprtree.ExprNode;
 import com.google.template.soy.exprtree.ExprRootNode;
@@ -295,16 +296,12 @@ final class LazyClosureCompiler {
 
     // Attempt to compile the whole thing to a string if possible.  The presence of a non-trivial
     // ExtraCodeCompiler means that it isn't just textual.
-    Optional<Expression> asRawText =
+    Optional<LazyClosure> asRawText =
         prefix == ExtraCodeCompiler.NO_OP && suffix == ExtraCodeCompiler.NO_OP
-            ? asRawTextOnly(renderUnit)
+            ? compileRawTextOnly(renderUnit, varName)
             : Optional.empty();
     if (asRawText.isPresent()) {
-      return LazyClosure.create(
-          varName,
-          asRawText.get(),
-          /* isTrivial= */ true,
-          /* requiresDetachLogicToResolve= */ false);
+      return asRawText.get();
     }
     if (!prefix.requiresDetachLogic(parent.analysis)
         && !suffix.requiresDetachLogic(parent.analysis)
@@ -376,11 +373,8 @@ final class LazyClosureCompiler {
     }
   }
 
-  /**
-   * Returns an SoyValueProvider expression for the given RenderUnitNode if it is composed of only
-   * raw text.
-   */
-  private Optional<Expression> asRawTextOnly(RenderUnitNode renderUnit) {
+  /** Returns a LazyClosure for the given RenderUnitNode if it is composed of only raw text. */
+  private Optional<LazyClosure> compileRawTextOnly(RenderUnitNode renderUnit, String varName) {
     StringBuilder builder = null;
     List<SoyNode> children = new ArrayList<>(renderUnit.getChildren());
     for (int i = 0; i < children.size(); i++) {
@@ -396,9 +390,9 @@ final class LazyClosureCompiler {
           builder = new StringBuilder();
         }
         builder.append(((RawTextNode) child).getRawText());
-      } else {
-        return Optional.empty();
+        continue;
       }
+      return Optional.empty();
     }
 
     Expression value = constant(builder == null ? "" : builder.toString());
@@ -409,7 +403,13 @@ final class LazyClosureCompiler {
       value =
           MethodRefs.ORDAIN_AS_SAFE.invoke(value, constantSanitizedContentKindAsContentKind(kind));
     }
-    return Optional.of(value.toConstantExpression());
+    Expression constantExpr = value.toConstantExpression();
+    return Optional.of(
+        LazyClosure.create(
+            varName,
+            constantExpr,
+            /* isTrivial= */ true,
+            /* requiresDetachLogicToResolve= */ false));
   }
 
   /** Returns the name to use for the method generated for the given node. */

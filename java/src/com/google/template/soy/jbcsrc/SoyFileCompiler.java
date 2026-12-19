@@ -54,17 +54,22 @@ final class SoyFileCompiler {
   }
 
   ImmutableList<ClassData> compile() {
+    return compileInternal(javaSourceFunctionCompiler);
+  }
+
+  private ImmutableList<ClassData> compileInternal(JavaSourceFunctionCompiler functionCompiler) {
     if (fileNode.isEmpty()) {
       // Special support for empty Soy files created with NamespaceDeclaration.EMPTY.
       return ImmutableList.of();
     } else if (NamespaceExemptions.isKnownDuplicateNamespace(fileNode.getNamespace())) {
-      return compileToManyClasses();
+      return compileToManyClasses(functionCompiler);
     } else {
-      return ImmutableList.of(compileToSingleClass());
+      return ImmutableList.of(compileToSingleClass(functionCompiler));
     }
   }
 
-  private ImmutableList<ClassData> compileToManyClasses() {
+  private ImmutableList<ClassData> compileToManyClasses(
+      JavaSourceFunctionCompiler functionCompiler) {
     Preconditions.checkArgument(fileNode.getConstants().isEmpty());
     Preconditions.checkArgument(fileNode.getExterns().isEmpty());
 
@@ -72,56 +77,51 @@ final class SoyFileCompiler {
     // own class to avoid ODR violations.
     ImmutableList<TypeWriter> writers =
         fileNode.getTemplates().stream()
-            .map(
-                templateNode -> {
-                  TypeWriter typeWriter = TypeWriter.create(templateNode);
-                  new TemplateCompiler(
-                          templateNode,
-                          typeWriter.writer(),
-                          typeWriter.fields(),
-                          typeWriter.innerMethods(),
-                          javaSourceFunctionCompiler,
-                          fileSetMetadata)
-                      .compile();
-                  return typeWriter;
-                })
+            .map(templateNode -> {
+              TypeWriter typeWriter = TypeWriter.create(templateNode);
+              new TemplateCompiler(
+                      templateNode,
+                      typeWriter.writer(),
+                      typeWriter.fields(),
+                      typeWriter.innerMethods(),
+                      functionCompiler,
+                      fileSetMetadata)
+                  .compile();
+              return typeWriter;
+            })
             .collect(toImmutableList());
     return writers.stream().map(TypeWriter::close).collect(toImmutableList());
   }
 
-  private ClassData compileToSingleClass() {
+  private ClassData compileToSingleClass(JavaSourceFunctionCompiler functionCompiler) {
     TypeWriter typeWriter = TypeWriter.create(fileNode);
 
     fileNode
         .getChildren()
-        .forEach(
-            c -> {
-              if (c instanceof ConstNode) {
-                new ConstantsCompiler(
-                        (ConstNode) c,
-                        typeWriter.writer(),
-                        typeWriter.fields(),
-                        javaSourceFunctionCompiler,
-                        fileSetMetadata)
-                    .compile();
-              } else if (c instanceof ExternNode) {
-                new ExternCompiler(
-                        (ExternNode) c,
-                        typeWriter.writer(),
-                        javaSourceFunctionCompiler,
-                        fileSetMetadata)
-                    .compile();
-              } else if (c instanceof TemplateNode) {
-                new TemplateCompiler(
-                        (TemplateNode) c,
-                        typeWriter.writer(),
-                        typeWriter.fields(),
-                        typeWriter.innerMethods(),
-                        javaSourceFunctionCompiler,
-                        fileSetMetadata)
-                    .compile();
-              }
-            });
+        .forEach(c -> {
+          if (c instanceof ConstNode) {
+            new ConstantsCompiler(
+                    (ConstNode) c,
+                    typeWriter.writer(),
+                    typeWriter.fields(),
+                    functionCompiler,
+                    fileSetMetadata)
+                .compile();
+          } else if (c instanceof ExternNode) {
+            new ExternCompiler(
+                    (ExternNode) c, typeWriter.writer(), functionCompiler, fileSetMetadata)
+                .compile();
+          } else if (c instanceof TemplateNode) {
+            new TemplateCompiler(
+                    (TemplateNode) c,
+                    typeWriter.writer(),
+                    typeWriter.fields(),
+                    typeWriter.innerMethods(),
+                    functionCompiler,
+                    fileSetMetadata)
+                .compile();
+          }
+        });
     return typeWriter.close();
   }
 
