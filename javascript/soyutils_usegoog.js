@@ -3126,6 +3126,14 @@ const $$createHtmlOutputBuffer = (() => {
 })();
 
 /**
+ * @param {*} value
+ * @return {boolean}
+ */
+function $$isHtmlOutputBuffer(value) {
+  return value instanceof HtmlOutputBuffer;
+}
+
+/**
  * Throws an exception.
  *
  * @param {string} message
@@ -3254,7 +3262,7 @@ exports = {
   $$isAttribute,
   $$isReadonly,
   $$createSoyJsInteropSlot,
-  HtmlOutputBuffer,
+  $$isHtmlOutputBuffer,
   SoyJsInteropRenderable,
 };
 // -----------------------------------------------------------------------------
