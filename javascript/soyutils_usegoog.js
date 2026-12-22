@@ -2418,7 +2418,12 @@ const $$bidiTextDir = function(text, isHtml) {
   if (contentDir != null) {
     return contentDir;
   }
-  isHtml = isHtml || $$isHtmlOrHtmlTemplate(text);
+  if (text instanceof SafeHtml) {
+    isHtml = true;
+    text = unwrapHtml(text).toString();
+  } else {
+    isHtml = isHtml || $$isHtmlOrHtmlTemplate(text);
+  }
   const estimatedDir = bidi.estimateDirection(text + '', isHtml);
   cacheContentDir_(text, estimatedDir);
   return estimatedDir;
@@ -2532,7 +2537,12 @@ const $$bidiMark = function(/** number */ dir) {
  *     bidiGlobalDir, or bidiGlobalDir is 0 (unknown).
  */
 const $$bidiMarkAfter = function(bidiGlobalDir, text, isHtml) {
-  isHtml = isHtml || $$isHtmlOrHtmlTemplate(text);
+  if (text instanceof SafeHtml) {
+    isHtml = true;
+    text = unwrapHtml(text).toString();
+  } else {
+    isHtml = isHtml || $$isHtmlOrHtmlTemplate(text);
+  }
   const dir = $$bidiTextDir(text, isHtml);
   const formatter = getBidiFormatterInstance_(bidiGlobalDir);
   return formatter.markAfterKnownDir(dir, text + '', isHtml);
@@ -2582,8 +2592,8 @@ const $$bidiSpanWrap = function(bidiGlobalDir, text) {
  * directionality, i.e. either LRE or RLE at the beginning and PDF at the end -
  * but only if text's directionality is neither neutral nor the same as the
  * global context. Otherwise, returns text unchanged.
- * Only treats SanitizedHtml as HTML/HTML-escaped, i.e. ignores mark-up
- * and escapes when estimating text's directionality.
+ * Only treats SanitizedHtml and SafeHtml as HTML/HTML-escaped, i.e. ignores
+ * mark-up and escapes when estimating text's directionality.
  * If text has a bidi.Dir-valued contentDir, this is used instead of
  * estimating the directionality.
  *
@@ -2597,7 +2607,13 @@ const $$bidiUnicodeWrap = function(bidiGlobalDir, text) {
   const formatter = getBidiFormatterInstance_(bidiGlobalDir);
 
   // We treat the value as HTML if and only if it says it's HTML.
-  const isHtml = $$isHtmlOrHtmlTemplate(text);
+  let isHtml;
+  if (text instanceof SafeHtml) {
+    isHtml = true;
+    text = unwrapHtml(text).toString();
+  } else {
+    isHtml = $$isHtmlOrHtmlTemplate(text);
+  }
   const dir = $$bidiTextDir(text, isHtml);
   const wrappedText = formatter.unicodeWrapWithKnownDir(dir, text + '', isHtml);
 
