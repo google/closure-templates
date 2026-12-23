@@ -37,7 +37,10 @@ import com.google.template.soy.jssrc.dsl.CodeChunk;
 import com.google.template.soy.jssrc.dsl.Expression;
 import com.google.template.soy.jssrc.dsl.Expressions;
 import com.google.template.soy.jssrc.dsl.GoogRequire;
+import com.google.template.soy.types.ListType;
 import com.google.template.soy.types.SoyProtoType;
+import com.google.template.soy.types.SoyType;
+import com.google.template.soy.types.SoyTypes;
 
 /**
  * Constants for commonly used js runtime functions and objects.
@@ -100,6 +103,8 @@ public final class JsRuntime {
       SOY.dotAccess("$$makeObjectWithSpreads");
 
   public static final Expression SOY_AS_READONLY = SOY.dotAccess("$$asReadonlyArray");
+
+  public static final Expression SOY_TO_READONLY_ARRAY = SOY.dotAccess("$$toReadonlyArray");
 
   public static final Expression SOY_FILTER_AND_MAP = SOY.dotAccess("$$filterAndMap");
 
@@ -327,6 +332,22 @@ public final class JsRuntime {
             .call(
                 GoogRequire.create(type.getJsName(ProtoUtils.MutabilityMode.MUTABLE)).reference()),
         type);
+  }
+
+  /**
+   * Returns whether {@code type} (ignoring nullishness) is statically guaranteed to be a JS array.
+   */
+  static boolean isKnownList(SoyType type) {
+    return ListType.ANY_LIST.isAssignableFromStrict(SoyTypes.excludeNullish(type));
+  }
+
+  /**
+   * Wraps {@code expr} as a readonly array, using the zero-cost identity helper {@code
+   * $$asReadonlyArray} when {@code type} is guaranteed to be a list and {@code $$toReadonlyArray}
+   * otherwise to convert non-array iterables at runtime.
+   */
+  static Expression asReadonlyArray(Expression expr, SoyType type) {
+    return (isKnownList(type) ? SOY_AS_READONLY : SOY_TO_READONLY_ARRAY).call(expr);
   }
 
   static Expression castAsReadonlyProto(Expression expr, SoyProtoType type) {

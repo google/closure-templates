@@ -432,9 +432,10 @@ public class TranslateExprNodeVisitor extends AbstractReturningExprNodeVisitor<E
                   .addGoogRequires(elementJsType.googRequires())
                   .build();
 
+      boolean isKnownList = JsRuntime.isKnownList(listType);
       if (node.getFilterExpr() != null && node.getIndexVar() != null) {
         return SOY_FILTER_AND_MAP.call(
-            base,
+            isKnownList ? base : JsRuntime.SOY_TO_READONLY_ARRAY.call(base),
             arrowFunction(
                 doc,
                 maybeCoerceToBoolean(
@@ -447,7 +448,7 @@ public class TranslateExprNodeVisitor extends AbstractReturningExprNodeVisitor<E
         // Cast the receiver type to ReadonlyArray to fix poor type inference on filter callback
         // functions when the type is Array<X>|
         base =
-            JsRuntime.SOY_AS_READONLY
+            (isKnownList ? JsRuntime.SOY_AS_READONLY : JsRuntime.SOY_TO_READONLY_ARRAY)
                 .call(base)
                 .dotAccess(Id.create("filter"))
                 .call(
@@ -457,18 +458,19 @@ public class TranslateExprNodeVisitor extends AbstractReturningExprNodeVisitor<E
                             node.getFilterExpr().getType(),
                             visit(node.getFilterExpr()),
                             /* force= */ false)));
+        isKnownList = true;
       }
       // handle a special case for trivial transformations
       if (node.getListItemTransformExpr().getKind() == ExprNode.Kind.VAR_REF_NODE) {
         VarRefNode transformNode = (VarRefNode) node.getListItemTransformExpr();
         if (transformNode.getDefnDecl().equals(node.getListIterVar())) {
-          return base;
+          return isKnownList ? base : JsRuntime.SOY_TO_READONLY_ARRAY.call(base);
         }
       }
       // Cast the receiver type to ReadonlyArray to fix poor type inference on map callback
       // functions
       base =
-          JsRuntime.SOY_AS_READONLY
+          (isKnownList ? JsRuntime.SOY_AS_READONLY : JsRuntime.SOY_TO_READONLY_ARRAY)
               .call(base)
               .dotAccess(Id.create("map"))
               .call(arrowFunction(doc, visit(node.getListItemTransformExpr())));

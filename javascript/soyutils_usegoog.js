@@ -2258,6 +2258,17 @@ const $$asReadonlyArray = function(arr) {
 };
 
 /**
+ * Converts an iterable to a readonly array, returning it as-is if it is already
+ * an array.
+ * @param {!Iterable<T>} iterable
+ * @return {!ReadonlyArray<T>}
+ * @template T
+ */
+const $$toReadonlyArray = function(iterable) {
+  return Array.isArray(iterable) ? iterable : Array.from(iterable);
+};
+
+/**
  * A helper for list comprehension.
  * @param {!IArrayLike<T>} list
  * @param {function(T,number):boolean} filter
@@ -3166,6 +3177,7 @@ exports = {
   $$serializeKey,
   $$IS_LOCALE_RTL,
   $$asReadonlyArray,
+  $$toReadonlyArray,
   $$assignDefaults,
   $$getMapKeys,
   $$checkNotNull,

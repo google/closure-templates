@@ -583,7 +583,7 @@ public class GenJsTemplateBodyVisitor extends AbstractReturningSoyNodeVisitor<St
                   // will be typed as `?` and we can have disambiguation errors.
                   //
                   // TODO(b/242196577): remove this.
-                  JsRuntime.SOY_AS_READONLY.call(dataRef))
+                  JsRuntime.asReadonlyArray(dataRef, node.getExpr().getType()))
               .build()
               .ref();
       // does it make sense to store this in a variable?
