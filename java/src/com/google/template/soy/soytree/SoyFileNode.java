@@ -51,6 +51,7 @@ public final class SoyFileNode extends AbstractParentSoyNode<SoyNode>
     private CssPath(CssPath origin) {
       this.sourcePath = origin.sourcePath;
       this.resolvedPath = origin.resolvedPath;
+      this.namespace = origin.namespace;
     }
 
     public String sourcePath() {

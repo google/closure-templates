@@ -136,12 +136,27 @@ final class PerInputOutputFiles {
     writeFiles(srcs, outFileContents, locale, /* omitIfEmpty= */ false);
   }
 
+  void writeFilesWithExtension(
+      List<File> srcs, List<String> outFileContents, String extensionOverride) {
+    writeFiles(
+        srcs, outFileContents, /* locale= */ null, /* omitIfEmpty= */ false, extensionOverride);
+  }
+
   /**
    * Writes per-input output files. When omitIfEmpty is true, this will skip writing a file if its
    * outFileContents are empty.
    */
   void writeFiles(
       List<File> srcs, List<String> outFileContents, @Nullable String locale, boolean omitIfEmpty) {
+    writeFiles(srcs, outFileContents, locale, omitIfEmpty, /* extensionOverride= */ null);
+  }
+
+  private void writeFiles(
+      List<File> srcs,
+      List<String> outFileContents,
+      @Nullable String locale,
+      boolean omitIfEmpty,
+      @Nullable String extensionOverride) {
     if (srcs.size() != outFileContents.size()) {
       throw new AssertionError(
           String.format(
@@ -152,7 +167,8 @@ final class PerInputOutputFiles {
     ListMultimap<Path, String> outputPathToContents =
         MultimapBuilder.linkedHashKeys().arrayListValues().build();
     for (int i = 0; i < srcs.size(); i++) {
-      outputPathToContents.put(getOutputPath(srcs.get(i), locale), outFileContents.get(i));
+      outputPathToContents.put(
+          getOutputPath(srcs.get(i).toPath(), locale, extensionOverride), outFileContents.get(i));
     }
     for (Path outputPath : outputPathToContents.keySet()) {
       if (outputPath.getParent() != null) {
@@ -200,6 +216,11 @@ final class PerInputOutputFiles {
 
   @VisibleForTesting
   Path getOutputPath(Path inputPath, @Nullable String locale) {
+    return getOutputPath(inputPath, locale, /* extensionOverride= */ null);
+  }
+
+  private Path getOutputPath(
+      Path inputPath, @Nullable String locale, @Nullable String extensionOverride) {
     String transformedLocale = locale == null ? null : Ascii.toLowerCase(locale).replace('-', '_');
     if (outputDirectory != null) {
       for (Path root : inputRoots) {
@@ -222,7 +243,7 @@ final class PerInputOutputFiles {
           fileName.substring(0, extensionLocation)
               + (transformedLocale != null ? "_" + transformedLocale : "")
               + "."
-              + getExtension();
+              + (extensionOverride != null ? extensionOverride : getExtension());
       inputPath = inputPath.resolveSibling(fileName);
       inputPath = outputDirectory.resolve(inputPath);
       return inputPath;

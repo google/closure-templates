@@ -91,12 +91,13 @@ public abstract class HtmlTagNode extends AbstractParentSoyNode<StandaloneNode>
   protected HtmlTagNode(HtmlTagNode orig, CopyState copyState) {
     super(orig, copyState);
     this.tagExistence = orig.tagExistence;
-    //  Rebuild the TagName object
-    if (numChildren() > 0) {
-      StandaloneNode tagChild = getChild(0);
-      this.tagName = tagNameFromNode(tagChild);
+    // Rebuild the TagName object. CombineConsecutiveRawTextNodesPass can drop an empty RawTextNode
+    // child (such as on wildcard `</>` close tags), leaving orig.tagName pointing at a detached
+    // node rather than child 0.
+    if (orig.numChildren() > 0 && orig.getChild(0) == orig.tagName.getNode()) {
+      this.tagName = tagNameFromNode(getChild(0));
     } else {
-      this.tagName = null;
+      this.tagName = tagNameFromNode(orig.tagName.getNode().copy(copyState));
     }
     // The taggedPairs field contains references to other tag nodes.
     // We need to register ourselves so that people who reference us get updated and we need to

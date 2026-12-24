@@ -328,6 +328,17 @@ public final class SoyTreeUtils {
   // Utils for cloning.
 
   /**
+   * Clones the given node, preserving node IDs and verifying all {@link CopyState} listeners fired.
+   */
+  public static <T extends SoyNode> T cloneNode(T origNode) {
+    CopyState copyState = new CopyState();
+    @SuppressWarnings("unchecked") // copy() returns the same SoyNode subtype
+    T clone = (T) origNode.copy(copyState);
+    copyState.checkAllListenersFired();
+    return clone;
+  }
+
+  /**
    * Clones the given node and then generates and sets new ids on all the cloned nodes (by default,
    * SoyNode.copy(copyState) creates cloned nodes with the same ids as the original nodes).
    *

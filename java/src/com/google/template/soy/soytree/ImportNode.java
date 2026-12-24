@@ -83,7 +83,7 @@ public final class ImportNode extends AbstractSoyNode {
     this.path = orig.path.copy(copyState);
     this.sourceLogicalPath = orig.sourceLogicalPath;
     this.importType = orig.importType;
-    this.requiredCssPath = orig.requiredCssPath;
+    this.requiredCssPath = orig.requiredCssPath.map(SoyFileNode.CssPath::copy);
   }
 
   @Override
