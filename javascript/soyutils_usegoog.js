@@ -559,19 +559,25 @@ const $$isIterable = function(it) {
  */
 const $$isTruthyNonEmpty = function(arg) {
   if (arg instanceof SoyJsInteropSlot) {
+    const hasContent = arg.hasContent();
+    if (hasContent !== undefined) {
+      return hasContent;
+    }
     if (goog.DEBUG) {
       console.warn('`hasContent` called within SoyJs Slot will always return true. See go/wiz:hascontent-considered-harmful');
     }
     return !!arg;
   }
   if (arg instanceof HtmlOutputBuffer) {
-    if (arg.containsSoyJsInteropSlot()) {
-      if (goog.DEBUG) {
-        console.warn('`hasContent` called on content containing SoyJs Slot will always return true. See go/wiz:hascontent-considered-harmful');
-      }
-      return true;
+    const hasContent = arg.hasContent();
+    if (hasContent !== undefined) {
+      return hasContent;
     }
-    return !!arg.getContent();
+    if (goog.DEBUG) {
+      console.warn(
+          '`hasContent` called on content containing SoyJs Slot will always return true. See go/wiz:hascontent-considered-harmful');
+    }
+    return true;
   }
   if (arg instanceof SanitizedContent) {
     return !!arg.getContent();
@@ -2952,11 +2958,20 @@ class NodeBuilder {
 }
 
 /**
- * Interface for Goat NodeBuilder which renders to SanitizedHtml. This should
- * only be used for Goat SoyJs interop.
+ * Interface for renderables wrapped in `SoyJsInteropSlot`.
  * @interface
  */
 class SoyJsInteropRenderable {
+  constructor() {
+    /**
+     * Optional content-presence check used by `$$isTruthyNonEmpty` /
+     * `hasContent`. When omitted, `SoyJsInteropSlot` falls back to returning
+     * `true`.
+     * @type {(function(): boolean)|undefined}
+     */
+    this.hasContent;
+  }
+
   /** @return {!SanitizedHtml} */
   render() {}
 }
@@ -3000,6 +3015,18 @@ class SoyJsInteropSlot extends SanitizedHtml {
     return this.getContent();
   }
 
+
+  /**
+   * Returns whether this slot has non-empty content, or `undefined` if the
+   * underlying renderable does not implement `hasContent`.
+   *
+   * @return {boolean|undefined}
+   */
+  hasContent() {
+    return this.renderable && this.renderable.hasContent ?
+        this.renderable.hasContent() :
+        undefined;
+  }
 
   /**
    * @param {!SoyJsInteropRenderable} renderable
@@ -3120,18 +3147,36 @@ class HtmlOutputBuffer extends SanitizedHtml {
     return this.getContent();
   }
 
-  /** @return {boolean} */
-  containsSoyJsInteropSlot() {
-    for (const part of this.parts ?? []) {
-      if (part instanceof SoyJsInteropSlot) {
-        return true;
-      } else if (part instanceof HtmlOutputBuffer) {
-        if (part.containsSoyJsInteropSlot()) {
+  /**
+   * Returns whether this buffer has non-empty content, or `undefined` if it
+   * contains an unprobeable `SoyJsInteropSlot` and no other non-empty content.
+   *
+   * @return {boolean|undefined}
+   */
+  hasContent() {
+    if (this.content !== undefined) {
+      return !!this.content;
+    }
+    let hasUnprobeableSlot = false;
+    for (const part of /** @type {!Array<*>} */ (this.parts)) {
+      const value = part instanceof NodeBuilder ? part.render() : part;
+      if (value instanceof SoyJsInteropSlot ||
+          value instanceof HtmlOutputBuffer) {
+        const partHasContent = value.hasContent();
+        if (partHasContent === true) {
           return true;
         }
+        if (partHasContent === undefined) {
+          if (!goog.DEBUG) {
+            return undefined;
+          }
+          hasUnprobeableSlot = true;
+        }
+      } else if (String(value)) {
+        return true;
       }
     }
-    return false;
+    return hasUnprobeableSlot ? undefined : false;
   }
 }
 
