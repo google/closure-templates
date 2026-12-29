@@ -19,6 +19,7 @@ package com.google.template.soy.msgs.restricted;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
+import static org.junit.Assert.assertThrows;
 
 import com.google.common.collect.ImmutableList;
 import com.google.template.soy.msgs.GrammaticalGender;
@@ -298,5 +299,270 @@ public class RenderOnlySoyMsgBundleImplTest {
 
     assertThat(bundle.getBasicTranslation(123L, GrammaticalGender.MASCULINE))
         .isEqualTo("Male message 123");
+  }
+
+  private static SoyMsg createPlrselMsg(long id, SoyMsgPart... parts) {
+    return SoyMsg.builder()
+        .setId(id)
+        .setLocaleString(LOCALE)
+        .setIsPlrselMsg(true)
+        .setParts(ImmutableList.copyOf(parts))
+        .build();
+  }
+
+  private static RenderOnlySoyMsgBundleImpl createBundleFromRawMsgs(SoyMsg... msgs) {
+    return new RenderOnlySoyMsgBundleImpl(
+        new RenderOnlyMsgIndex(), LOCALE, new SoyMsgBundleImpl(LOCALE, ImmutableList.copyOf(msgs)));
+  }
+
+  private static SoyMsgViewerGrammaticalGenderPart createSimpleGenderPart() {
+    return new SoyMsgViewerGrammaticalGenderPart(
+        ImmutableList.of(
+            SoyMsgPart.Case.create(
+                GrammaticalGender.OTHER, ImmutableList.of(SoyMsgRawTextPart.of("Other")))));
+  }
+
+  private static SoyMsgPluralPart createSimplePluralPart() {
+    return new SoyMsgPluralPart(
+        "count",
+        0,
+        ImmutableList.of(
+            SoyMsgPart.Case.create(
+                SoyMsgPluralCaseSpec.forType(SoyMsgPluralCaseSpec.Type.OTHER),
+                ImmutableList.of(SoyMsgRawTextPart.of("items")))));
+  }
+
+  private static SoyMsgSelectPart createSimpleSelectPart() {
+    return new SoyMsgSelectPart(
+        "varname",
+        ImmutableList.of(
+            SoyMsgPart.Case.create("a", ImmutableList.of(SoyMsgRawTextPart.of("value")))));
+  }
+
+  @Test
+  public void getBasicTranslation_simpleMessage_returnsText() {
+    assertThat(bundle.getBasicTranslation(314L, GrammaticalGender.UNSPECIFIED))
+        .isEqualTo("Message #314");
+    assertThat(bundle.getBasicTranslation(314L, GrammaticalGender.FEMININE))
+        .isEqualTo("Message #314");
+  }
+
+  @Test
+  public void getBasicTranslation_missingId_returnsNull() {
+    assertThat(bundle.getBasicTranslation(999999L, GrammaticalGender.UNSPECIFIED)).isNull();
+  }
+
+  @Test
+  public void getBasicTranslation_genderMessage_fallsBackToOtherAndFirstCase() {
+    assertThat(bundle.getBasicTranslation(123L, GrammaticalGender.NEUTER))
+        .isEqualTo("Other message 123");
+
+    SoyMsg noOtherGenderMsg =
+        createPlrselMsg(
+            456L,
+            new SoyMsgViewerGrammaticalGenderPart(
+                ImmutableList.of(
+                    SoyMsgPart.Case.create(
+                        GrammaticalGender.FEMININE,
+                        ImmutableList.of(SoyMsgRawTextPart.of("Female only"))),
+                    SoyMsgPart.Case.create(
+                        GrammaticalGender.MASCULINE,
+                        ImmutableList.of(SoyMsgRawTextPart.of("Male only"))))));
+    SoyMsgBundle genderBundle = createBundleFromRawMsgs(noOtherGenderMsg);
+
+    assertThat(genderBundle.getBasicTranslation(456L, GrammaticalGender.FEMININE))
+        .isEqualTo("Female only");
+    assertThat(genderBundle.getBasicTranslation(456L, GrammaticalGender.MASCULINE))
+        .isEqualTo("Male only");
+    assertThat(genderBundle.getBasicTranslation(456L, GrammaticalGender.NEUTER))
+        .isEqualTo("Female only");
+  }
+
+  @Test
+  public void getBasicTranslation_multiPartMessage_returnsFirstTextPart() {
+    assertThat(bundle.getBasicTranslation(323L, GrammaticalGender.UNSPECIFIED))
+        .isEqualTo("Message");
+  }
+
+  @Test
+  public void getBasicTranslation_selectMessage_throwsClassCastException() {
+    assertThrows(
+        ClassCastException.class,
+        () -> bundle.getBasicTranslation(832L, GrammaticalGender.UNSPECIFIED));
+  }
+
+  @Test
+  public void getMsgPartsForRendering_missingId_returnsNull() {
+    assertThat(bundle.getMsgPartsForRendering(999999L, GrammaticalGender.UNSPECIFIED)).isNull();
+    assertThat(
+            new RenderOnlySoyMsgBundleImpl(new RenderOnlyMsgIndex(), LOCALE, ImmutableList.of())
+                .getMsgPartsForRendering(123L, GrammaticalGender.FEMININE))
+        .isNull();
+  }
+
+  @Test
+  public void isValidMsgPartsForSoyRendering_emptyTopLevel_returnsFalse() {
+    assertThat(RenderOnlySoyMsgBundleImpl.isValidMsgPartsForSoyRendering(ImmutableList.of()))
+        .isFalse();
+  }
+
+  @Test
+  public void dropsGenderPartCombinedWithOtherParts() {
+    SoyMsgViewerGrammaticalGenderPart validGenderPart = createSimpleGenderPart();
+    var filteredBundle =
+        createBundleFromRawMsgs(
+            createPlrselMsg(1L, SoyMsgRawTextPart.of("Prefix "), validGenderPart),
+            createPlrselMsg(2L, validGenderPart, SoyMsgRawTextPart.of(" Suffix")),
+            createPlrselMsg(3L, validGenderPart, validGenderPart));
+
+    assertThat(filteredBundle.getMsg(1L)).isNull();
+    assertThat(filteredBundle.getMsg(2L)).isNull();
+    assertThat(filteredBundle.getMsg(3L)).isNull();
+    assertThat(filteredBundle.getNumMsgs()).isEqualTo(0);
+  }
+
+  @Test
+  public void dropsGenderPartWithEmptyCasesOrEmptyCaseParts() {
+    SoyMsg emptyCases =
+        createPlrselMsg(1L, new SoyMsgViewerGrammaticalGenderPart(ImmutableList.of()));
+    SoyMsg emptyCaseParts =
+        createPlrselMsg(
+            2L,
+            new SoyMsgViewerGrammaticalGenderPart(
+                ImmutableList.of(
+                    SoyMsgPart.Case.create(GrammaticalGender.OTHER, ImmutableList.of()))));
+
+    var filteredBundle = createBundleFromRawMsgs(emptyCases, emptyCaseParts);
+
+    assertThat(filteredBundle.getMsg(1L)).isNull();
+    assertThat(filteredBundle.getMsg(2L)).isNull();
+    assertThat(filteredBundle.getNumMsgs()).isEqualTo(0);
+  }
+
+  @Test
+  public void dropsGenderPartWithNullCaseSpec() {
+    SoyMsg allNullSpec =
+        createPlrselMsg(
+            1L,
+            new SoyMsgViewerGrammaticalGenderPart(
+                ImmutableList.of(
+                    SoyMsgPart.Case.create(
+                        null, ImmutableList.of(SoyMsgRawTextPart.of("Default"))))));
+    SoyMsg mixedNullSpec =
+        createPlrselMsg(
+            2L,
+            new SoyMsgViewerGrammaticalGenderPart(
+                ImmutableList.of(
+                    SoyMsgPart.Case.create(null, ImmutableList.of(SoyMsgRawTextPart.of("Default"))),
+                    SoyMsgPart.Case.create(
+                        GrammaticalGender.MASCULINE,
+                        ImmutableList.of(SoyMsgRawTextPart.of("Male"))))));
+
+    var filteredBundle = createBundleFromRawMsgs(allNullSpec, mixedNullSpec);
+
+    assertThat(filteredBundle.getMsg(1L)).isNull();
+    assertThat(filteredBundle.getMsg(2L)).isNull();
+    assertThat(filteredBundle.getNumMsgs()).isEqualTo(0);
+  }
+
+  @Test
+  public void dropsGenderPartWithInvalidNestedCase() {
+    SoyMsg invalidNestedCase =
+        createPlrselMsg(
+            1L,
+            new SoyMsgViewerGrammaticalGenderPart(
+                ImmutableList.of(
+                    SoyMsgPart.Case.create(
+                        GrammaticalGender.OTHER,
+                        ImmutableList.of(
+                            SoyMsgRawTextPart.of("Prefix "), createSimplePluralPart())))));
+
+    var filteredBundle = createBundleFromRawMsgs(invalidNestedCase);
+
+    assertThat(filteredBundle.getMsg(1L)).isNull();
+    assertThat(filteredBundle.getNumMsgs()).isEqualTo(0);
+  }
+
+  @Test
+  public void dropsNestedGenderParts() {
+    SoyMsgViewerGrammaticalGenderPart validGenderPart = createSimpleGenderPart();
+    SoyMsgPluralPart pluralContainingGender =
+        new SoyMsgPluralPart(
+            "count",
+            0,
+            ImmutableList.of(
+                SoyMsgPart.Case.create(
+                    SoyMsgPluralCaseSpec.forType(SoyMsgPluralCaseSpec.Type.OTHER),
+                    ImmutableList.of(validGenderPart))));
+    SoyMsg nestedGenderInGender =
+        createPlrselMsg(
+            1L,
+            new SoyMsgViewerGrammaticalGenderPart(
+                ImmutableList.of(
+                    SoyMsgPart.Case.create(
+                        GrammaticalGender.OTHER, ImmutableList.of(validGenderPart)))));
+    SoyMsg nestedGenderInSelect =
+        createPlrselMsg(
+            2L,
+            new SoyMsgSelectPart(
+                "varname",
+                ImmutableList.of(SoyMsgPart.Case.create("a", ImmutableList.of(validGenderPart)))));
+    SoyMsg nestedGenderInPlural = createPlrselMsg(3L, pluralContainingGender);
+    SoyMsg genderContainingPluralContainingGender =
+        createPlrselMsg(
+            4L,
+            new SoyMsgViewerGrammaticalGenderPart(
+                ImmutableList.of(
+                    SoyMsgPart.Case.create(
+                        GrammaticalGender.OTHER, ImmutableList.of(pluralContainingGender)))));
+
+    var filteredBundle =
+        createBundleFromRawMsgs(
+            nestedGenderInGender,
+            nestedGenderInSelect,
+            nestedGenderInPlural,
+            genderContainingPluralContainingGender);
+
+    assertThat(filteredBundle.getMsg(1L)).isNull();
+    assertThat(filteredBundle.getMsg(2L)).isNull();
+    assertThat(filteredBundle.getMsg(3L)).isNull();
+    assertThat(filteredBundle.getMsg(4L)).isNull();
+    assertThat(filteredBundle.getNumMsgs()).isEqualTo(0);
+  }
+
+  @Test
+  public void acceptsValidGenderPartWithPluralOrSelectCase() {
+    SoyMsgPluralPart validPluralPart = createSimplePluralPart();
+    SoyMsgSelectPart validSelectPart = createSimpleSelectPart();
+    SoyMsg genderWithPlural =
+        createPlrselMsg(
+            1L,
+            new SoyMsgViewerGrammaticalGenderPart(
+                ImmutableList.of(
+                    SoyMsgPart.Case.create(
+                        GrammaticalGender.OTHER, ImmutableList.of(validPluralPart)))));
+    SoyMsg genderWithSelect =
+        createPlrselMsg(
+            2L,
+            new SoyMsgViewerGrammaticalGenderPart(
+                ImmutableList.of(
+                    SoyMsgPart.Case.create(
+                        GrammaticalGender.OTHER, ImmutableList.of(validSelectPart)))));
+
+    var filteredBundle = createBundleFromRawMsgs(genderWithPlural, genderWithSelect);
+
+    assertThat(filteredBundle.getMsg(1L)).isEqualTo(genderWithPlural);
+    assertThat(
+            filteredBundle
+                .getMsgPartsForRendering(1L, GrammaticalGender.UNSPECIFIED)
+                .toSoyMsgParts())
+        .containsExactly(validPluralPart);
+    assertThat(filteredBundle.getMsg(2L)).isEqualTo(genderWithSelect);
+    assertThat(
+            filteredBundle
+                .getMsgPartsForRendering(2L, GrammaticalGender.UNSPECIFIED)
+                .toSoyMsgParts())
+        .containsExactly(validSelectPart);
+    assertThat(filteredBundle.getNumMsgs()).isEqualTo(2);
   }
 }

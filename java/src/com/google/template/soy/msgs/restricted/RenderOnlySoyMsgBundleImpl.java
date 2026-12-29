@@ -16,7 +16,7 @@
 
 package com.google.template.soy.msgs.restricted;
 
-import static java.util.Comparator.comparing;
+import static java.util.Comparator.comparingLong;
 
 import com.google.auto.value.AutoValue;
 import com.google.common.annotations.VisibleForTesting;
@@ -169,6 +169,7 @@ public final class RenderOnlySoyMsgBundleImpl extends SoyMsgBundle {
     return this.accessor.has(msgId);
   }
 
+  @Nullable
   @Override
   public SoyMsgRawParts getMsgPartsForRendering(
       long msgId, GrammaticalGender viewerGrammaticalGender) {
@@ -183,12 +184,7 @@ public final class RenderOnlySoyMsgBundleImpl extends SoyMsgBundle {
   @Override
   @Nullable
   public String getBasicTranslation(long msgId, GrammaticalGender viewerGrammaticalGender) {
-    SoyMsgRawParts parts = this.accessor.getParts(msgId);
-    if (parts == null) {
-      return null;
-    }
-    SoyMsgPart part = findPartsForGender(parts.toSoyMsgParts(), viewerGrammaticalGender).get(0);
-    return ((SoyMsgRawTextPart) part).getRawText();
+    return this.accessor.getBasicTranslation(msgId, viewerGrammaticalGender);
   }
 
   @Override
@@ -203,45 +199,67 @@ public final class RenderOnlySoyMsgBundleImpl extends SoyMsgBundle {
     // never called in production.
     List<SoyMsg> msgs = new ArrayList<>(size);
     accessor.forEach((id, parts) -> msgs.add(resurrectMsg(id, parts)));
-    Collections.sort(msgs, comparing(SoyMsg::getId));
+    Collections.sort(msgs, comparingLong(SoyMsg::getId));
     return msgs.iterator();
   }
 
   /**
    * Not every message that we might parse out of an XTB is valid for soy renderings. Notably we
-   * only allow a single top level plural or select clause and our memory optimization relies on it.
+   * require non-empty messages, allow at most a single top level viewer grammatical gender clause
+   * (with non-empty cases, non-null gender specs, and non-empty non-gender case parts), and allow
+   * at most a single plural or select clause per level; our memory optimization relies on this.
    *
    * <p>Such messages are allowed by the spec but are not used by soy so we can safely ignore them.
    */
   static boolean isValidMsgPartsForSoyRendering(ImmutableList<SoyMsgPart> parts) {
-    var numPlrSel =
-        parts.stream()
-            .filter(part -> part instanceof SoyMsgPluralPart || part instanceof SoyMsgSelectPart)
-            .count();
-    if (numPlrSel > 1) {
+    if (parts.isEmpty()) {
       return false;
     }
-    if (numPlrSel == 1) {
-      if (parts.size() == 1) {
-        if (parts.get(0) instanceof SoyMsgPluralPart) {
-          var pluralPart = (SoyMsgPluralPart) parts.get(0);
-          for (var casePart : pluralPart.getCases()) {
-            if (!isValidMsgPartsForSoyRendering(casePart.parts())) {
-              return false;
-            }
-          }
-          return true;
-        } else if (parts.get(0) instanceof SoyMsgSelectPart) {
-          var selectPart = (SoyMsgSelectPart) parts.get(0);
-          for (var casePart : selectPart.getCases()) {
-            if (!isValidMsgPartsForSoyRendering(casePart.parts())) {
-              return false;
-            }
-          }
-          return true;
+    if (parts.size() == 1 && parts.get(0) instanceof SoyMsgViewerGrammaticalGenderPart genderPart) {
+      if (genderPart.getCases().isEmpty()) {
+        return false;
+      }
+      for (var casePart : genderPart.getCases()) {
+        if (casePart.spec() == null
+            || casePart.parts().isEmpty()
+            || !isValidMsgPartsWithoutGender(casePart.parts())) {
+          return false;
         }
-      } else {
-        // if there is a plr/sel part, it should be the only part.
+      }
+      return true;
+    }
+    return isValidMsgPartsWithoutGender(parts);
+  }
+
+  private static boolean isValidMsgPartsWithoutGender(ImmutableList<SoyMsgPart> parts) {
+    int numPlrSel = 0;
+    for (SoyMsgPart part : parts) {
+      if (part instanceof SoyMsgViewerGrammaticalGenderPart) {
+        return false;
+      }
+      if (part instanceof SoyMsgPluralPart || part instanceof SoyMsgSelectPart) {
+        numPlrSel++;
+      }
+    }
+    if (numPlrSel == 0) {
+      return true;
+    }
+    if (numPlrSel > 1 || parts.size() != 1) {
+      // if there is a plr/sel part, it should be the only part.
+      return false;
+    }
+    if (parts.get(0) instanceof SoyMsgPluralPart pluralPart) {
+      return areValidCasesWithoutGender(pluralPart.getCases());
+    }
+    if (parts.get(0) instanceof SoyMsgSelectPart selectPart) {
+      return areValidCasesWithoutGender(selectPart.getCases());
+    }
+    return true;
+  }
+
+  private static boolean areValidCasesWithoutGender(List<? extends SoyMsgPart.Case<?>> cases) {
+    for (var casePart : cases) {
+      if (!isValidMsgPartsWithoutGender(casePart.parts())) {
         return false;
       }
     }

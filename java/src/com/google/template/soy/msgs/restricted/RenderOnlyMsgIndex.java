@@ -25,6 +25,7 @@ import static java.util.Comparator.comparingInt;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.annotations.concurrent.GuardedBy;
+import com.google.template.soy.msgs.GrammaticalGender;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -77,9 +78,32 @@ public final class RenderOnlyMsgIndex {
       return SoyMsgRawParts.of((String) value);
     }
 
+    /**
+     * Returns the plain text translation for a basic message without intermediate allocations.
+     *
+     * <p>{@code values} stores single-text messages directly as {@link String}, viewer-gendered
+     * messages as {@link SoyMsgViewerGrammaticalGenderPartForRendering}, and all other messages as
+     * {@link SoyMsgRawParts}. Throws {@link ClassCastException} if the resolved message is not a
+     * basic text message.
+     */
     @Nullable
-    String getBasicTranslation(long id) {
-      return (String) getInternal(id);
+    String getBasicTranslation(long id, GrammaticalGender viewerGrammaticalGender) {
+      var value = getInternal(id);
+      if (value == null) {
+        return null;
+      }
+      if (value instanceof String stringValue) {
+        return stringValue;
+      }
+      SoyMsgRawParts parts = (SoyMsgRawParts) value;
+      if (parts instanceof SoyMsgViewerGrammaticalGenderPartForRendering genderPart) {
+        parts = genderPart.getSoyMsgRawPartsForGender(viewerGrammaticalGender);
+      }
+      if (parts.isPlrselMsg()) {
+        throw new ClassCastException(
+            "Expected basic translation for message id " + id + ", got " + parts.getClass());
+      }
+      return (String) parts.getPart(0);
     }
 
     void forEach(EntryConsumer consumer) {
